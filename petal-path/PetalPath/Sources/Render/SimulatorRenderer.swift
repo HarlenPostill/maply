@@ -62,7 +62,7 @@ final class SimulatorRenderer: NSObject, MTKViewDelegate {
         slot = (slot + 1) % 3
         let now = CACurrentMediaTime(); let dt = Float(min(now - last, 0.1)); last = now
         scene.update(dt: dt)
-        _ = scene.streamer.takeResidencyChanges()    // classic Metal tracks residency for us
+        _ = scene.takeResidencyChanges()    // classic Metal tracks residency for us
         fpsFrames += 1
         if now - fpsStart >= 1 {
             scene.state.fps = Int(Double(fpsFrames) / (now - fpsStart) + 0.5)

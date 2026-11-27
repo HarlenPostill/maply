@@ -24,6 +24,9 @@ struct TripLocationSnapshot: Equatable {
     var character: GeoCoordinate
     /// True whenever the character is not standing on the real device position.
     var characterSimulated: Bool
+    /// The app may use device location, whatever the game's walk mode. Trip planning then reads
+    /// the device on its own, without moving the character.
+    var locationPermitted = false
 }
 
 /// Whether "My location" can start a trip, and if not, why.
@@ -39,7 +42,7 @@ enum MyLocationStatus: Equatable {
     static let maximumAge: TimeInterval = 30
 
     static func evaluate(_ s: TripLocationSnapshot, now: Date) -> MyLocationStatus {
-        guard s.followingDevice else { return .off }
+        guard s.followingDevice || s.locationPermitted else { return .off }
         guard let fix = s.deviceFix else { return .finding }
         if now.timeIntervalSince(fix.timestamp) > maximumAge { return .stale }
         if fix.horizontalAccuracy > worstAccuracy { return .rough(accuracy: fix.horizontalAccuracy) }
@@ -75,6 +78,9 @@ struct Place: Equatable, Identifiable {
     var name: String
     var address: String?
     var coordinate: GeoCoordinate
+    /// The search result's own title, when Apple's place has a different name ("Town Hall" gave
+    /// "Town Hall Stop").
+    var searchedFor: String? = nil
 }
 
 // MARK: Request

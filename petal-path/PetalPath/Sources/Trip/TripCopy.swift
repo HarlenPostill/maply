@@ -7,7 +7,7 @@ import Foundation
 enum TripCopy {
     static let title = "Plan a trip"
     static let previewNotice = "Planning preview only. Petal Path doesn't check routes for wheelchair travel and gives no turn-by-turn guidance. Check conditions yourself before you go."
-    /// The same meaning in one line, for accessibility text sizes. "More" shows the full notice.
+    /// The same meaning in one line, at the top of the sheet. Tapping it shows the full notice.
     static let previewNoticeShort = "Preview only. Not checked for wheelchair travel."
     static let myLocation = "My location"
     static let characterPosition = "Character's position"
@@ -15,9 +15,22 @@ enum TripCopy {
     static let searchForStart = "Search for a start"
     static let appleMapsCredit = "Places from Apple Maps"
     static let noResults = "No places found. Try another name or address."
-    static let sendsNote = "Planning sends the start and destination to Maply's route service. The service doesn't store them, and nothing is saved on this device."
+    static let sendsNote = "Planning sends the start and destination to Maply's route service. The service doesn't store them, and nothing is saved on this device unless you choose “Help map this”."
     static let planButton = "Plan route preview"
     static let planning = "Planning a route preview…"
+    /// After a few seconds of waiting. The free-plan service sleeps when idle.
+    static let planningSlow = "The route service may be waking up. This can take up to a minute."
+    static let cancelPlanning = "Cancel"
+    static let close = "Close"
+    static let closeTrip = "Close trip planning"
+    /// Clears the destination and its preview from the sheet and the game map.
+    static let endTrip = "End trip"
+    /// Minimises the sheet so the preview painted on the game map is in view. Not guidance.
+    static let walkButton = "Play"
+    static let walkHint = "Minimises the sheet. The route preview stays painted on the game map. There is no turn-by-turn guidance."
+    /// The game HUD's pointer towards the destination, straight-line, never along the route.
+    static func towards(_ name: String, metres: Double) -> String { "\(name), \(distance(metres)) away in a straight line" }
+    static let nearDestination = "Near your destination"
     static let chooseStart = "Choose where to start."
     static let searchHint = "Type at least two letters."
 
@@ -27,13 +40,16 @@ enum TripCopy {
 
     static func myLocationDetail(_ s: MyLocationStatus) -> String {
         switch s {
-        case .off: "Turn on “Use my location” to start from where you are."
+        case .off: "Tap to start from where you are. The game keeps its own walk."
         case .finding: "Finding you…"
         case .rough(let a): "Only accurate to about \(distance(a)). Waiting for a closer fix."
         case .stale: "Your last location is over 30 seconds old. Waiting for a new one."
         case .ready(let f): "Accurate to about \(distance(f.horizontalAccuracy))."
         }
     }
+
+    static func matchedFor(_ title: String) -> String { "Apple Maps' match for “\(title)”" }
+    static let myLocationDenied = "Location is off for Petal Path. Tap to open Settings."
 
     static func searchFailure(_ e: PlaceSearchError) -> String {
         switch e {
@@ -50,6 +66,7 @@ enum TripCopy {
         let place = which == .origin ? "The start" : "The destination"
         return "\(place) is outside the surveyed area\(area.map { " (\($0))" } ?? ""), so no route can be planned to it."
     }
+    static let outsideFallbackNote = "Planning shows Apple Maps' standard walking route instead, not checked for wheelchairs."
     static let coverageApproximate = "The surveyed area is approximate: roughly the City of Sydney council area."
 
     // MARK: Planning failures
@@ -120,6 +137,15 @@ enum TripCopy {
     }
 
     static let warningsTitle = "What needs checking"
+    static let observedTitle = "Seen in survey photos"
+    static let observedOrMappedTitle = "Seen in survey photos or map data"
+    static let unknownTitle = "Not checked or not known"
+    static let aboutTitle = "About this data"
+    static let stepsButton = "Steps"
+    static let showRoute = "Show route"
+    static let showOnMap = "Show on map"
+    static let alwaysLightMap = "Always light trip map"
+    static let alwaysLightMapDetail = "Keeps the trip map light in dark mode, for glare outdoors."
     static let glanceTitle = "At a glance"
     static let overviewTitle = "Overview"
     static let overviewHint = "The sections below describe the whole route in words."
@@ -159,7 +185,7 @@ enum TripCopy {
 
     static func designation(_ d: DesignationMetres) -> [String] {
         var s: [String] = []
-        if d.pedestrian > 0 { s.append("On a designated pedestrian street: \(distance(d.pedestrian))") }
+        if d.pedestrian > 0 { s.append("On a pedestrian street: \(distance(d.pedestrian))") }
         if d.shared > 0 { s.append("In a shared zone, where people and vehicles share the street: \(distance(d.shared))") }
         if d.ambiguous > 0 { s.append("Street type unclear in map data: \(distance(d.ambiguous))") }
         return s
@@ -198,6 +224,15 @@ enum TripCopy {
         case "slope_not_recorded": "Slope not recorded in survey photos"
         case "simulated_start": "Simulated start"
         case "entrance_not_checked": "Entrance not checked"
+        case "route_uses_excluded_footpath": "Goes through footpath survey photos showed as a problem"
+        case "mapped_path_unsurveyed": "Mapped path, not surveyed by Maply"
+        case "mapped_raised_kerb": "Raised kerb mapped in OpenStreetMap"
+        case "mapped_steps": "Steps mapped in OpenStreetMap"
+        case "steep_grade_mapped": "Steep slope in elevation data"
+        case "footpath_absent_contradicted": "Survey and map disagree about a footpath"
+        case "moderate_grade_mapped": "Moderate slope in elevation data"
+        case "mapped_surface_unpaved": "Unpaved surface mapped in OpenStreetMap"
+        case "unread_items": "Parts of this preview couldn't be read"
         default: "Survey note"
         }
     }
@@ -243,6 +278,7 @@ enum TripCopy {
     }
 
     static func tagCount(_ n: Int) -> String { count(n, "tag") }
+    static let noSlopeTags = "No slope tags on this route. Slope is unknown, not level."
     static let slopeUnreadFeatures = "The service sent slope tags this version can't show."
 
     // MARK: Imagery
@@ -262,6 +298,8 @@ enum TripCopy {
     static func legTitle(_ l: RouteLeg) -> String {
         switch l.kind {
         case .footpath: legPlace(l) ?? "Unnamed street"
+        case .mappedPath: l.mappedTags?.name.map { "\($0): \(mappedPathLabel.lowercasedFirst)" } ?? mappedPathLabel
+        case .unrecognised: "Part of the route this version can't describe"
         case .crossing: "Crossing of \(l.streetName ?? "a street")"
         case .sharedSurfaceTransition: "Crossing of \(l.streetName ?? "a shared street")"
         case .connector: "Inferred link"
@@ -275,7 +313,7 @@ enum TripCopy {
         case .footpath:
             if let f = l.facing { parts.append("\(f) side") }
             switch l.designation {
-            case .pedestrian: parts.append("designated pedestrian street")
+            case .pedestrian: parts.append("pedestrian street")
             case .shared: parts.append("shared zone")
             case .ambiguous: parts.append("street type unclear")
             default: break
@@ -283,14 +321,158 @@ enum TripCopy {
             if let e = l.evidence {
                 parts += Evidence.allCases.filter { e[$0] > 0 }.map { "\(evidence($0).lowercased()) \(distance(e[$0]))" }
             }
+        case .mappedPath:
+            parts.append("not surveyed")
+            if let t = l.mappedTags { parts += mappedTags(t) }
+        case .unrecognised:
+            parts.append("not checked")
         case .crossing, .sharedSurfaceTransition:
-            parts.append("not checked: crossing point, kerb ramps and kerb heights aren't known")
+            parts.append(l.mapped == nil ? "not checked: crossing point, kerb ramps and kerb heights aren't known"
+                                         : "not checked by Maply")
         case .connector:
             parts.append("joins streets that stop short of each other; not surveyed")
         case .endpointGap:
             parts.append("straight line, not assessed")
         }
+        if !l.knownProblems.isEmpty { parts.append("goes through a known problem") }
+        if let g = l.grade, let m = g.maxPercent { parts.append("steepest about \(percent(m)), estimated") }
         return parts.joined(separator: " · ").capitalisingFirst
+    }
+
+    // MARK: Mapped data, known problems and slopes
+
+    static let mappedPathLabel = "Mapped path (OpenStreetMap), not surveyed"
+    static let legendMapped = "Mapped path (OpenStreetMap), not surveyed by Maply"
+    static let legendKnownProblem = "Goes through footpath survey photos or map data showed as a problem"
+
+    /// OpenStreetMap's tags in plain words, each saying where it came from.
+    static func mappedTags(_ t: MappedPathTags) -> [String] {
+        var s: [String] = []
+        if let h = t.highway { s.append("mapped as \(plain(h))") }
+        if let v = t.surface { s.append("surface \(plain(v))") }
+        if let v = t.width { s.append("width \(v) in map data") }
+        if let v = t.incline { s.append("incline \(plain(v)) in map data") }
+        if let v = t.wheelchair { s.append("wheelchair=\(v) in map data") }
+        return s
+    }
+
+    /// OpenStreetMap's description of a crossing. Never a verdict: Maply hasn't checked it.
+    static func mappedCrossing(_ m: MappedCrossing) -> String? {
+        var parts: [String] = []
+        switch m.crossing {
+        case "traffic_signals"?: parts.append("a crossing with traffic signals")
+        case "marked"?: parts.append("a marked crossing")
+        case "zebra"?: parts.append("a zebra crossing")
+        case "uncontrolled"?: parts.append("an uncontrolled crossing")
+        case "unmarked"?: parts.append("an unmarked crossing")
+        case let v?: parts.append("crossing=\(v)")
+        case nil: if m.signals == true { parts.append("a crossing with signals") }
+        }
+        if m.signals == true, m.crossing != nil, m.crossing != "traffic_signals" { parts.append("signals") }
+        if let k = m.kerb { parts.append("\(plain(k)) kerb") }
+        switch m.tactilePaving {
+        case "yes"?: parts.append("tactile paving")
+        case "no"?: parts.append("no tactile paving")
+        case let v?: parts.append("tactile paving \(plain(v))")
+        case nil: break
+        }
+        guard !parts.isEmpty else { return nil }
+        return "Mapped in OpenStreetMap as \(parts.joined(separator: ", ")), not checked by Maply."
+    }
+
+    static func knownProblem(_ code: String) -> String {
+        switch code {
+        case "footpath_absent": "Survey photos showed no footpath here."
+        case "footpath_ends": "Survey photos showed the footpath ending here."
+        case "fixed_barrier": "A survey photo showed a fixed barrier or steps here."
+        case "fixed_barrier_flagged": "A survey photo showed a fixed barrier or steps here. That photo is flagged for re-checking."
+        case "mapped_steps": "Mapped in OpenStreetMap as steps."
+        case "mapped_wheelchair_no": "Mapped in OpenStreetMap as wheelchair=no."
+        default: "A known problem this version can't describe."
+        }
+    }
+
+    static let gradeTitle = "Estimated slope"
+    static func gradeCaveat(_ s: GradeSource?) -> String {
+        "Estimated from \(s?.name ?? "an elevation model")\(s?.approximate == false ? "" : ", approximate"). Not measured on the ground, and a short ramp or kerb won't show."
+    }
+    static func gradeRows(_ g: GradeMetres) -> [(String, Double)] {
+        [("Gentle, under 5 %", g.gentle), ("Moderate, 5 to 8.33 %", g.moderate),
+         ("Steep, over 8.33 % (steeper than a 1:12 ramp)", g.steep), ("No slope data", g.noData)].filter { $0.1 > 0 }
+    }
+    static func mappedPathMetres(_ m: Double) -> String { "Mapped paths, not surveyed: \(distance(m))" }
+    static func knownProblemMetres(_ m: Double) -> String { "Through known problems: \(distance(m))" }
+    static func unreadItems(_ n: Int) -> String {
+        "The service sent \(count(n, "part")) of this preview that this version can't read, so \(n == 1 ? "it is" : "they are") left out. Update Petal Path to see everything."
+    }
+
+    static func percent(_ p: Double) -> String { p < 10 ? String(format: "%.1f %%", p) : "\(Int(p.rounded())) %" }
+
+    /// OpenStreetMap values such as "paving_stones" read as words.
+    private static func plain(_ v: String) -> String { v.replacingOccurrences(of: "_", with: " ") }
+
+    // MARK: Plan tier
+
+    /// Nil for an ordinary surveyed preview, which needs no extra note.
+    static func tierTitle(_ t: PlanTier) -> String? {
+        switch t {
+        case .surveyed: nil
+        case .surveyedExtended: "Ends joined to footpath further away"
+        case .mappedPaths: "Uses paths Maply never surveyed"
+        case .throughKnownProblems: "Goes through known problems"
+        case .other: "Planned in an unfamiliar way"
+        }
+    }
+
+    static func tierDetail(_ t: PlanTier) -> String? {
+        switch t {
+        case .surveyed: nil
+        case .surveyedExtended: "An end had no usable surveyed footpath right beside it, so the route joins the nearest one, up to 250 m away. The way to it isn't assessed and may cross a street."
+        case .mappedPaths: "Part of this preview uses paths mapped in OpenStreetMap that Maply never surveyed. Those parts are drawn dashed blue."
+        case .throughKnownProblems: "No route avoids footpath that survey photos showed as a problem. This preview goes through it; those parts are marked red."
+        case .other: "The route service planned this preview in a way this version of Petal Path can't describe. Take extra care."
+        }
+    }
+
+    // MARK: Fallbacks
+
+    static func fallbackTitle(_ t: FallbackPlan.Tier) -> String {
+        switch t {
+        case .standardWalking: "Apple Maps walking route"
+        case .straightLine: "Straight line only"
+        }
+    }
+
+    static func fallbackDetail(_ f: FallbackPlan) -> String {
+        switch f.tier {
+        case .standardWalking:
+            "No Maply survey data for this trip. This is Apple Maps' standard walking route. It isn't checked for wheelchairs and may include steps, kerbs or steep slopes."
+        case .straightLine:
+            "No Maply survey data for this trip, and Apple Maps couldn't find a walking route. This is only the straight line between the two places, \(distance(f.straightLineMetres)) apart. It isn't a path."
+        }
+    }
+
+    static let fallbackWhy = "Why Maply couldn't plan it"
+    static func straightLine(_ m: Double) -> String { "\(distance(m)) in a straight line" }
+    static func walkingTime(_ t: TimeInterval) -> String { "About \(max(1, Int((t / 60).rounded()))) min at Apple Maps' walking pace" }
+    static let fallbackMapNote = "The line comes from Apple Maps and is shown on Apple maps only, not painted in the game."
+    static let helpMapButton = "Help map this"
+    static let helpMapSaved = "Saved to Help map"
+    static let helpMapNote = "Saves this place on this device only, so you can come back to it. Nothing is sent."
+    static let helpMapTitle = "Help map"
+    static let helpMapIntro = "Places where Maply has no survey data yet. Tap one to plan a trip there."
+    static let gapNearStart = "Near your start"
+    static let gapNearDestination = "Near your destination"
+    static let gapBetweenEnds = "Between your start and destination"
+
+    static func gapReason(_ e: RoutePlanningError) -> String {
+        switch e {
+        case .outsideCoverage: "Outside the surveyed area"
+        case .tooFarFromNetwork: "No surveyed street nearby"
+        case .noEligibleFootpathNearby: "Footpath nearby left out of planning"
+        case .noRoute: "No connected survey route"
+        default: "No survey route"
+        }
     }
 
     /// Context near a crossing, never a verdict on it.
@@ -318,8 +500,22 @@ enum TripCopy {
 
     /// For VoiceOver: the same facts as the leg row, with commas instead of separators.
     static func legAccessibility(_ l: RouteLeg, number: Int?) -> String {
-        [legTitle(l, number: number), l.lengthMetres.map(distance), legDetail(l).replacingOccurrences(of: " · ", with: ", "), l.nearby.flatMap(nearby)]
+        ([legTitle(l, number: number), l.lengthMetres.map(distance), legDetail(l).replacingOccurrences(of: " · ", with: ", "),
+          l.nearby.flatMap(nearby), l.mapped.flatMap(mappedCrossing)] + l.knownProblems.map(knownProblem))
             .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The service says "starts from" for both ends. At the destination the route ends there, and
+    /// the app says "start", not "origin".
+    static func extendedMatch(_ message: String, end: EndpointEnd) -> String {
+        var m = message.replacingOccurrences(of: "right beside the origin", with: "right beside the start")
+        if end == .destination {
+            m = m.replacingOccurrences(of: "so the route starts from the nearest one", with: "so the route ends at the nearest one")
+                .replacingOccurrences(of: "The way there is not assessed.", with: "The way from there to the destination isn't assessed.")
+        } else {
+            m = m.replacingOccurrences(of: "The way there is not assessed.", with: "The way from the start to there isn't assessed.")
+        }
+        return m
     }
 
     static func gapNotAssessed(_ end: EndpointEnd, _ m: Double) -> String {
@@ -375,22 +571,35 @@ enum TripCopy {
         case "no_grade_separation": "Bridges and tunnels aren't known, so streets that cross on the map are treated as meeting."
         case "approximate_boundary": "The edge of the surveyed area is approximate."
         case "endpoint_extended_match": "An end had no usable footpath right beside it, so the nearest one was used. The way to it isn't assessed and may cross a street."
+        case "osm_paths_mapped_not_surveyed": "Some paths come from OpenStreetMap and were never surveyed by Maply. What they're like isn't known beyond their map tags."
+        case "grade_from_elevation_model": "Slopes are estimated from an elevation model. They're approximate and not measured on the ground."
+        case "through_known_problems": "No route avoided footpath that survey photos showed as a problem, so this one goes through it. Those parts are marked."
         default: "A further data limit applies that this version can't describe."
         }
     }
 
+    /// Plain words first; the service's version codes after, for anyone reporting a problem.
     static func provenance(_ r: ReleaseInfo) -> String? {
         var s: [String] = []
         if let id = r.id { s.append("Survey data release \(id)") }
-        if let p = r.policyVersion { s.append("policy \(p)") }
-        if let g = r.graphVersion { s.append("graph \(g)") }
-        if let a = r.asOfDate { s.append("ages as of \(a)") }
-        return s.isEmpty ? nil : s.joined(separator: " · ") + "."
+        if let a = r.asOfDate { s.append("photo ages as of \(day(a) ?? a)") }
+        let codes = [r.policyVersion, r.graphVersion].compactMap { $0 }
+        guard !s.isEmpty || !codes.isEmpty else { return nil }
+        let plain = s.isEmpty ? "" : s.joined(separator: ", ") + "."
+        return codes.isEmpty ? plain : (plain.isEmpty ? "" : plain + " ") + "Version " + codes.joined(separator: " · ") + "."
+    }
+
+    /// "2026-11-24" → "24 Nov 2026".
+    static func day(_ yyyymmdd: String) -> String? {
+        let p = yyyymmdd.split(separator: "-")
+        guard p.count == 3, let d = Int(p[2]), let m = month("\(p[0])-\(p[1])") else { return nil }
+        return "\(d) \(m)"
     }
 
     // MARK: Formatting
 
     static func distance(_ m: Double) -> String {
+        if m <= 0 { return "0 m" }
         if m < 1 { return "under 1 m" }
         if m < 100 { return "\(Int(m.rounded())) m" }
         if m < 950 { return "\(Int((m / 10).rounded()) * 10) m" }
@@ -411,4 +620,5 @@ enum TripCopy {
 
 private extension String {
     var capitalisingFirst: String { prefix(1).uppercased() + dropFirst() }
+    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }

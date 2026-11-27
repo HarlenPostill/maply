@@ -20,6 +20,10 @@ enum GroundKind {
     static let lawn: Float = 0, park: Float = 1, wood: Float = 2, sand: Float = 3, plaza: Float = 4, shore: Float = 5
     static let water: Float = 6, roadEdge: Float = 7, road: Float = 8, path: Float = 9, rail: Float = 10, pitch: Float = 11
     static let shadow: Float = 12
+    /// The trip, painted by `RouteOverlay` rather than by tiles.
+    static let route: Float = 13, routeEdge: Float = 14, destination: Float = 15
+    /// A mapped path Maply never surveyed, and footpath the survey excluded that the trip goes through.
+    static let routeMapped: Float = 16, routeProblem: Float = 17
 }
 
 /// Everything on the ground is flat, so it is painted in this order with the depth test off.

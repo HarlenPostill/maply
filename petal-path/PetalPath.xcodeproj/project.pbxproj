@@ -15,7 +15,9 @@
 		25D29DA98ACD71ED4DA4FF9D /* SampleRoutePlanningClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8554E9FAC61016CAAE7981 /* SampleRoutePlanningClient.swift */; };
 		2B7E92D9504379C176E9D2BE /* RouteSummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED94C39827BC294F0858ED88 /* RouteSummaryView.swift */; };
 		2EC33D3BB4A1F9AE43CFC600 /* Earcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACC266FA816D32DD74B85CD3 /* Earcut.swift */; };
+		3A4CF50C5CD8C3482428F327 /* HomeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8136004EB61038502CB9E3D /* HomeSheet.swift */; };
 		410FFAD8FA24D5EAFFECC3C2 /* GameScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8560B8057167223426E83ABC /* GameScene.swift */; };
+		41D833B0CF3F62DA41E851AC /* RouteOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 146EA1A27A1FD943DD683E9B /* RouteOverlay.swift */; };
 		4340CF0040463C58BF796F88 /* T_Shoes_Blue.png in Resources */ = {isa = PBXBuildFile; fileRef = 0CF0B8F7F33BB6D4A74F444A /* T_Shoes_Blue.png */; };
 		45EAD3DA75F41AE318FD4BD0 /* Wardrobe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CEEA5A9A184CAEB017C8A52 /* Wardrobe.swift */; };
 		493AC08E4200C9D0C66CB182 /* MapStreamer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D543FD038C92AB742CDC18 /* MapStreamer.swift */; };
@@ -30,7 +32,9 @@
 		8722D15518768FD962A1F0D5 /* RenderStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF91827451765082C3044639 /* RenderStates.swift */; };
 		8B64B91432B2BE3BF35A55DB /* SimulatorRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01160256FD86D793BD563A3D /* SimulatorRenderer.swift */; };
 		8C76FD65350078F47A48A012 /* T_Shoes_Terracotta.png in Resources */ = {isa = PBXBuildFile; fileRef = F65C3DC340BB1B56AC362443 /* T_Shoes_Terracotta.png */; };
+		8EB9268013ADB733DF94D1FE /* RouteServiceHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B1735E71381B0EDC3A376E /* RouteServiceHealth.swift */; };
 		9660CE96E44705538947DF53 /* TileMesher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29C95183E216B2953983E0A3 /* TileMesher.swift */; };
+		967600AA5E3370386EDDBC94 /* TripSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66F7E8BFDA4EC90F4FDC86F2 /* TripSheet.swift */; };
 		A1547040012349FAD9FFE49D /* Shaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 77458C523B64AB6BB58F87DF /* Shaders.metal */; };
 		A8AF19CC3E76C98DD213A817 /* RoutePlanningClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FC8402F196266E76E5D4E6F /* RoutePlanningClient.swift */; };
 		A9D58659868CBC8B8FB8F83D /* GLB.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C789874DCDBB2546A4A150 /* GLB.swift */; };
@@ -43,7 +47,8 @@
 		BBCA585A8A79E88A09D68491 /* player.glb in Resources */ = {isa = PBXBuildFile; fileRef = 6C801C70002F811BE171AC32 /* player.glb */; };
 		C28A94456E9CFE7557C10B80 /* Geo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CBA1242395BB948908FC24B /* Geo.swift */; };
 		CC62E25D0CFEA8CD494CE7C5 /* RoutePreviewDecoding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42C647D567807A36B11E060F /* RoutePreviewDecoding.swift */; };
-		E9F2CD33906F086185DF5253 /* TripMapScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC4168DB04FE727BD9382168 /* TripMapScreen.swift */; };
+		E7DD1AB8F076757B994C6B7B /* TripFallback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7990B1D9D7B248355DEB6181 /* TripFallback.swift */; };
+		F370329AC1E50379B1189724 /* GameSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F7233CC4F7330C6C9372C79 /* GameSheet.swift */; };
 		F988AD41091936296FF60051 /* PetalPathApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F2FD176702816D34A1D857 /* PetalPathApp.swift */; };
 		FD630607B7615C6D00ED89D0 /* GameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 387AEE293A00081D1661B7FA /* GameView.swift */; };
 /* End PBXBuildFile section */
@@ -64,9 +69,12 @@
 		0B412314720F9546FC3B4F33 /* T_Shoes_Olive.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = T_Shoes_Olive.png; sourceTree = "<group>"; };
 		0CF0B8F7F33BB6D4A74F444A /* T_Shoes_Blue.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = T_Shoes_Blue.png; sourceTree = "<group>"; };
 		10B79865B9AADB700E8FB95B /* TripPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripPlanner.swift; sourceTree = "<group>"; };
+		146EA1A27A1FD943DD683E9B /* RouteOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteOverlay.swift; sourceTree = "<group>"; };
+		15B1735E71381B0EDC3A376E /* RouteServiceHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteServiceHealth.swift; sourceTree = "<group>"; };
 		236514C6330DEAE029811D6A /* TripMaps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripMaps.swift; sourceTree = "<group>"; };
 		267DD4AA628AC3AD0D757C9E /* Animator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Animator.swift; sourceTree = "<group>"; };
 		29C95183E216B2953983E0A3 /* TileMesher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileMesher.swift; sourceTree = "<group>"; };
+		2F7233CC4F7330C6C9372C79 /* GameSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameSheet.swift; sourceTree = "<group>"; };
 		387AEE293A00081D1661B7FA /* GameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameView.swift; sourceTree = "<group>"; };
 		38F2FD176702816D34A1D857 /* PetalPathApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetalPathApp.swift; sourceTree = "<group>"; };
 		3C06E435C962EB64F9A6BEBB /* MapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapTests.swift; sourceTree = "<group>"; };
@@ -75,9 +83,11 @@
 		4FC8402F196266E76E5D4E6F /* RoutePlanningClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutePlanningClient.swift; sourceTree = "<group>"; };
 		535AEAE11095A66432CFFCB7 /* RoutePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutePlan.swift; sourceTree = "<group>"; };
 		60ED404A3CA6A42AE97D65CF /* TileSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileSource.swift; sourceTree = "<group>"; };
-		6C801C70002F811BE171AC32 /* player.glb */ = {isa = PBXFileReference; lastKnownFileType = file; path = player.glb; sourceTree = "<group>"; };
-		72381CC5E213517449FD91DA /* PetalPath.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PetalPath.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		66F7E8BFDA4EC90F4FDC86F2 /* TripSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripSheet.swift; sourceTree = "<group>"; };
+		6C801C70002F811BE171AC32 /* player.glb */ = {isa = PBXFileReference; path = player.glb; sourceTree = "<group>"; };
+		72381CC5E213517449FD91DA /* PetalPath.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PetalPath.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		77458C523B64AB6BB58F87DF /* Shaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders.metal; sourceTree = "<group>"; };
+		7990B1D9D7B248355DEB6181 /* TripFallback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripFallback.swift; sourceTree = "<group>"; };
 		7B8554E9FAC61016CAAE7981 /* SampleRoutePlanningClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleRoutePlanningClient.swift; sourceTree = "<group>"; };
 		7CBA1242395BB948908FC24B /* Geo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Geo.swift; sourceTree = "<group>"; };
 		7CEEA5A9A184CAEB017C8A52 /* Wardrobe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wardrobe.swift; sourceTree = "<group>"; };
@@ -92,13 +102,13 @@
 		C6D543FD038C92AB742CDC18 /* MapStreamer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapStreamer.swift; sourceTree = "<group>"; };
 		CA7455D9EBC7A3190020BCAE /* Metal4Renderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metal4Renderer.swift; sourceTree = "<group>"; };
 		D392FE1C0B11E2749BBB35FB /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		D8136004EB61038502CB9E3D /* HomeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeSheet.swift; sourceTree = "<group>"; };
 		ED94C39827BC294F0858ED88 /* RouteSummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteSummaryView.swift; sourceTree = "<group>"; };
 		F11F2865B6B4AF5C9EDD647B /* TripModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripModels.swift; sourceTree = "<group>"; };
 		F2C789874DCDBB2546A4A150 /* GLB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GLB.swift; sourceTree = "<group>"; };
 		F3448F8692E21DE831F8718F /* T_Shoes_Mustard.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = T_Shoes_Mustard.png; sourceTree = "<group>"; };
 		F65C3DC340BB1B56AC362443 /* T_Shoes_Terracotta.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = T_Shoes_Terracotta.png; sourceTree = "<group>"; };
 		F9A387F19BFCEF5972259F62 /* PlaceSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceSearch.swift; sourceTree = "<group>"; };
-		FC4168DB04FE727BD9382168 /* TripMapScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripMapScreen.swift; sourceTree = "<group>"; };
 		FC859EDBC68989CA71950CBB /* PetalPathTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PetalPathTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -108,6 +118,7 @@
 			children = (
 				8560B8057167223426E83ABC /* GameScene.swift */,
 				98C3779D2B457F33A80A0C3B /* LocationSource.swift */,
+				146EA1A27A1FD943DD683E9B /* RouteOverlay.swift */,
 			);
 			path = Game;
 			sourceTree = "<group>";
@@ -119,9 +130,11 @@
 				535AEAE11095A66432CFFCB7 /* RoutePlan.swift */,
 				4FC8402F196266E76E5D4E6F /* RoutePlanningClient.swift */,
 				42C647D567807A36B11E060F /* RoutePreviewDecoding.swift */,
+				15B1735E71381B0EDC3A376E /* RouteServiceHealth.swift */,
 				B626D54E9B7C0692DE9C8ED1 /* RouteSummary.swift */,
 				7B8554E9FAC61016CAAE7981 /* SampleRoutePlanningClient.swift */,
 				3D8C7ADB34F7C6237A6321A3 /* TripCopy.swift */,
+				7990B1D9D7B248355DEB6181 /* TripFallback.swift */,
 				F11F2865B6B4AF5C9EDD647B /* TripModels.swift */,
 				10B79865B9AADB700E8FB95B /* TripPlanner.swift */,
 			);
@@ -166,12 +179,14 @@
 		78258F057D4FA16092C721CA /* App */ = {
 			isa = PBXGroup;
 			children = (
+				2F7233CC4F7330C6C9372C79 /* GameSheet.swift */,
 				387AEE293A00081D1661B7FA /* GameView.swift */,
+				D8136004EB61038502CB9E3D /* HomeSheet.swift */,
 				38F2FD176702816D34A1D857 /* PetalPathApp.swift */,
 				ED94C39827BC294F0858ED88 /* RouteSummaryView.swift */,
 				D392FE1C0B11E2749BBB35FB /* SettingsView.swift */,
 				236514C6330DEAE029811D6A /* TripMaps.swift */,
-				FC4168DB04FE727BD9382168 /* TripMapScreen.swift */,
+				66F7E8BFDA4EC90F4FDC86F2 /* TripSheet.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -342,8 +357,10 @@
 				2EC33D3BB4A1F9AE43CFC600 /* Earcut.swift in Sources */,
 				A9D58659868CBC8B8FB8F83D /* GLB.swift in Sources */,
 				410FFAD8FA24D5EAFFECC3C2 /* GameScene.swift in Sources */,
+				F370329AC1E50379B1189724 /* GameSheet.swift in Sources */,
 				FD630607B7615C6D00ED89D0 /* GameView.swift in Sources */,
 				C28A94456E9CFE7557C10B80 /* Geo.swift in Sources */,
+				3A4CF50C5CD8C3482428F327 /* HomeSheet.swift in Sources */,
 				697A0C0E0E43810C3B30B373 /* LocationSource.swift in Sources */,
 				B5EC284304DF8F245B201880 /* MVT.swift in Sources */,
 				493AC08E4200C9D0C66CB182 /* MapStreamer.swift in Sources */,
@@ -351,9 +368,11 @@
 				F988AD41091936296FF60051 /* PetalPathApp.swift in Sources */,
 				12FD99495826D48C41E05845 /* PlaceSearch.swift in Sources */,
 				8722D15518768FD962A1F0D5 /* RenderStates.swift in Sources */,
+				41D833B0CF3F62DA41E851AC /* RouteOverlay.swift in Sources */,
 				B9D63872751FDA9D305506B9 /* RoutePlan.swift in Sources */,
 				A8AF19CC3E76C98DD213A817 /* RoutePlanningClient.swift in Sources */,
 				CC62E25D0CFEA8CD494CE7C5 /* RoutePreviewDecoding.swift in Sources */,
+				8EB9268013ADB733DF94D1FE /* RouteServiceHealth.swift in Sources */,
 				B3CA8B79C7BC2645274F9C7E /* RouteSummary.swift in Sources */,
 				2B7E92D9504379C176E9D2BE /* RouteSummaryView.swift in Sources */,
 				25D29DA98ACD71ED4DA4FF9D /* SampleRoutePlanningClient.swift in Sources */,
@@ -363,10 +382,11 @@
 				9660CE96E44705538947DF53 /* TileMesher.swift in Sources */,
 				5BAAC4526A51C95875B73AB1 /* TileSource.swift in Sources */,
 				09FBB6A957B33233CFA04088 /* TripCopy.swift in Sources */,
-				E9F2CD33906F086185DF5253 /* TripMapScreen.swift in Sources */,
+				E7DD1AB8F076757B994C6B7B /* TripFallback.swift in Sources */,
 				5394E837A37247524F88BECC /* TripMaps.swift in Sources */,
 				B5E38CE72956DACD62A436B8 /* TripModels.swift in Sources */,
 				5DB7D75FB71A5015DEDACB88 /* TripPlanner.swift in Sources */,
+				967600AA5E3370386EDDBC94 /* TripSheet.swift in Sources */,
 				45EAD3DA75F41AE318FD4BD0 /* Wardrobe.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -397,11 +417,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = PetalPath/Config/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Petal Path";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Petal Path puts your character on the map where you are, and can plan a trip preview from there.";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -418,11 +433,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = "PetalPath/Config/Debug-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Petal Path";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Petal Path puts your character on the map where you are, and can plan a trip preview from there.";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

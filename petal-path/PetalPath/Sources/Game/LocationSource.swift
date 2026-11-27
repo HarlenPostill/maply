@@ -161,3 +161,82 @@ final class GPSLocationSource: NSObject, LocationSource, CLLocationManagerDelega
         else if !hasFix { status = .failed }
     }
 }
+
+/// Device location for trip planning only. It reads the device while the trip sheet is open, so
+/// "My location" can be the start whenever the app may use location, without switching the game
+/// out of its joystick walk. Raw fixes only; nothing is eased or saved.
+@MainActor
+final class TripLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
+    enum Permission: Equatable { case notAsked, denied, granted }
+
+    @Published private(set) var permission = Permission.notAsked
+    @Published private(set) var fix: LocationFix?
+    private let manager = CLLocationManager()
+    private var running = false
+
+    override init() {
+        super.init()
+        permission = Self.permission(manager.authorizationStatus)
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.activityType = .fitness
+        manager.delegate = self
+    }
+
+    /// Starts reading while trip planning is open, if allowed. Never asks on its own.
+    func start() {
+        running = true
+        if permission == .granted { manager.startUpdatingLocation() }
+    }
+
+    func stop() {
+        running = false
+        manager.stopUpdatingLocation()
+        fix = nil
+    }
+
+    /// Asks for permission. Only after the person chose "My location".
+    func requestPermission() {
+        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+    }
+
+    /// Restarts updates so a still device reports a current reading.
+    func refresh() {
+        guard running, permission == .granted else { return }
+        manager.stopUpdatingLocation()
+        manager.startUpdatingLocation()
+    }
+
+    /// The game's snapshot, with this reading and permission added. The newer device reading wins.
+    func snapshot(_ game: TripLocationSnapshot) -> TripLocationSnapshot {
+        var s = game
+        s.locationPermitted = permission == .granted
+        if let f = fix, f.timestamp > (s.deviceFix?.timestamp ?? .distantPast) { s.deviceFix = f }
+        return s
+    }
+
+    nonisolated private static func permission(_ s: CLAuthorizationStatus) -> Permission {
+        switch s {
+        case .authorizedWhenInUse, .authorizedAlways: .granted
+        case .denied, .restricted: .denied
+        default: .notAsked
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        let p = Self.permission(m.authorizationStatus)
+        MainActor.assumeIsolated {
+            permission = p
+            if p == .granted, running { manager.startUpdatingLocation() }
+            if p != .granted { fix = nil }
+        }
+    }
+
+    nonisolated func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) {
+        guard let last = l.last, last.horizontalAccuracy >= 0 else { return }
+        let f = LocationFix(coordinate: GeoCoordinate(latitude: last.coordinate.latitude, longitude: last.coordinate.longitude),
+                            horizontalAccuracy: last.horizontalAccuracy, timestamp: last.timestamp)
+        MainActor.assumeIsolated { if running { fix = f } }
+    }
+
+    nonisolated func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
+}

@@ -73,9 +73,79 @@ struct NearbyCrossingObservations: Equatable {
     var total: Int { kerbRampPresent + kerbRampAbsent + kerbRampLipOrStep + crossingUnmodifiedKerb + crossingSteps + crossingLevelOrRamp }
 }
 
+/// Metres by slope band, estimated from an elevation model rather than measured on the ground.
+/// Gentle is under 5 %, moderate 5 to 8.33 %, steep over 8.33 % (steeper than a 1:12 ramp). Together
+/// they partition the surveyed and mapped path metres.
+struct GradeMetres: Equatable {
+    var gentle: Double = 0, moderate: Double = 0, steep: Double = 0, noData: Double = 0
+    var total: Double { gentle + moderate + steep + noData }
+}
+
+/// One leg's estimated slope: the steepest stretch and metres by band.
+struct LegGrade: Equatable {
+    var maxPercent: Double?
+    var metres: GradeMetres
+}
+
+/// Where a slope estimate came from.
+struct GradeSource: Equatable {
+    var name: String
+    var approximate: Bool
+}
+
+/// What OpenStreetMap says about a crossing. Never checked by Maply: the crossing stays unverified.
+struct MappedCrossing: Equatable {
+    var osmNodeId: Int?
+    /// OpenStreetMap's `crossing` value, such as traffic_signals, marked or unmarked.
+    var crossing: String?
+    /// OpenStreetMap's `kerb` value, such as lowered, flush or raised.
+    var kerb: String?
+    var tactilePaving: String?
+    var signals: Bool?
+}
+
+/// OpenStreetMap's tags on a mapped path that Maply never surveyed.
+struct MappedPathTags: Equatable {
+    var osmWayIds: [Int] = []
+    var highway: String?
+    var name: String?
+    var surface: String?
+    var width: String?
+    var incline: String?
+    var wheelchair: String?
+}
+
+/// How the service had to plan this route. Shown at the top of the summary.
+enum PlanTier: Equatable {
+    /// Over surveyed footpath, with both ends beside it.
+    case surveyed
+    /// An end was joined to the nearest usable footpath up to 250 m away.
+    case surveyedExtended
+    /// Part of the route uses OpenStreetMap paths that Maply never surveyed.
+    case mappedPaths
+    /// No route avoids footpath that survey photos showed as a problem; this one goes through it.
+    case throughKnownProblems
+    /// A tier this version doesn't know. Shown generically, never as surveyed.
+    case other(String)
+
+    init(code: String?) {
+        switch code {
+        case nil, "surveyed": self = .surveyed
+        case "surveyed_extended": self = .surveyedExtended
+        case "mapped_paths": self = .mappedPaths
+        case "through_known_problems": self = .throughKnownProblems
+        case let c?: self = .other(c)
+        }
+    }
+}
+
 struct RouteLeg: Equatable, Identifiable {
     enum Kind: Equatable {
         case footpath
+        /// An OpenStreetMap path Maply never surveyed.
+        case mappedPath
+        /// A leg kind this version doesn't know, drawn and described generically.
+        case unrecognised
         /// Crossing a street at a junction. Never checked.
         case crossing
         /// Moving across a designated pedestrian street or shared zone at a junction. Never checked.
@@ -103,6 +173,18 @@ struct RouteLeg: Equatable, Identifiable {
     var flaggedUncertain: Int?
     var gapEnd: EndpointEnd?
     var nearby: NearbyCrossingObservations?
+    /// Reasons the survey excluded this footpath, which the route goes through anyway. Usually empty.
+    var knownProblems: [String] = []
+    var grade: LegGrade? = nil
+    /// OpenStreetMap's description of a crossing, never checked by Maply.
+    var mapped: MappedCrossing? = nil
+    /// OpenStreetMap's tags on a mapped path.
+    var mappedTags: MappedPathTags? = nil
+    /// The service's own kind name for an unrecognised leg.
+    var rawKind: String? = nil
+
+    /// Goes over footpath the survey excluded, or mapped steps or a wheelchair=no path.
+    var hasKnownProblem: Bool { !knownProblems.isEmpty }
 }
 
 enum EndpointEnd: Equatable { case origin, destination }
@@ -185,6 +267,17 @@ struct RoutePlan: Equatable {
     var release: ReleaseInfo
     /// Debug layout data. Never comes from the route service.
     var isSample = false
+    var tier: PlanTier = .surveyed
+    /// OpenStreetMap paths Maply never surveyed. Part of `routeMetres`.
+    var mappedPathMetres: Double = 0
+    /// Route metres over footpath the survey excluded.
+    var knownProblemMetres: Double = 0
+    /// Estimated slope by band, when the service has an elevation model.
+    var grade: GradeMetres? = nil
+    var gradeSource: GradeSource? = nil
+    /// Legs or warnings the service sent that this version couldn't read at all. They are left out, and
+    /// the summary says so.
+    var unreadItems = 0
 
     /// Crossings and shared-surface transitions numbered 1, 2, 3 in route order, by leg id, so the
     /// map markers and the written list refer to the same one.
@@ -266,4 +359,29 @@ enum RoutePlanningError: Error, Equatable {
     case invalidResponse
     /// The start is no longer valid, for example the device fix went stale.
     case startNotAvailable
+
+    /// A real answer from the route service that it has no surveyed route for this trip. The app then
+    /// falls back to a standard walking route or a straight line, rather than stopping. Service trouble
+    /// (busy, loading, unreachable) is not an answer and keeps its retry.
+    var isNoRouteAnswer: Bool {
+        switch self {
+        case .outsideCoverage, .tooFarFromNetwork, .noEligibleFootpathNearby, .noRoute: true
+        default: false
+        }
+    }
+
+    /// The end the answer is about, when it names one.
+    var failedEnd: EndpointEnd? {
+        switch self {
+        case .outsideCoverage(let w), .tooFarFromNetwork(let w, _), .noEligibleFootpathNearby(let w, _): w
+        case .noRoute(_, let o, let d): o == d ? nil : (o ? .origin : .destination)
+        default: nil
+        }
+    }
+}
+
+/// A no-route answer with the service's straight-line distance between the ends, when it sent one.
+struct NoRouteAnswer: Error, Equatable {
+    var error: RoutePlanningError
+    var straightLineMetres: Double?
 }

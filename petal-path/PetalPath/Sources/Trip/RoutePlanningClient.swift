@@ -73,6 +73,8 @@ actor MaplyRouteService: RoutePlanningClient {
             return try await plan(request, retry: false)
         case .snapshotChanged:
             throw RoutePlanningError.serviceError
+        case .planning(let e) where e.isNoRouteAnswer:
+            throw NoRouteAnswer(error: e, straightLineMetres: RoutePreviewDecoding.straightLineMetres(data))
         case .planning(let e):
             throw e
         }
@@ -154,6 +156,13 @@ enum RouteServiceConfiguration {
         }
         if build.runsOnThisMac, let url = loopbackURL(localDefault) { return .local(url) }
         return deployed.map(Endpoint.deployed) ?? .none(.noDeployedURL)
+    }
+
+    /// The endpoint this run uses, worked out the same way as `makeClient`.
+    static func currentEndpoint(environment: [String: String] = debugEnvironment,
+                                deployed: URL? = deployedURL(Bundle.main.object(forInfoDictionaryKey: infoKey) as? String),
+                                build: Build = .current) -> Endpoint {
+        endpoint(environment: environment, deployed: deployed, build: build)
     }
 
     static func makeClient(environment: [String: String] = debugEnvironment,

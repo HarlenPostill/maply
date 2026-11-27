@@ -5,15 +5,36 @@ let cream = Color(red: 0.98, green: 0.95, blue: 0.89)
 let ink = Color(red: 0.29, green: 0.20, blue: 0.14)
 let olive = Color(red: 0.42, green: 0.42, blue: 0.22)
 
-/// The map, with the HUD laid over it.
+/// The game map with one always-open sheet over it. The sheet is the whole UI: search and trips,
+/// the wardrobe, and whatever the game adds next. Minimised it is a single row, so the world stays in
+/// view; the HUD's floating controls ride on its top edge.
 struct GameView: View {
     @StateObject private var state = GameState()
     @StateObject private var trip = TripPlanner.live()
+    @StateObject private var tripLocator = TripLocator()
     @State private var dragStart: (yaw: Float, pitch: Float)?
     @State private var zoomStart: Float?
+    @State private var detent = SheetDetent.peek
+    /// Where the sheet was before the wardrobe raised it, to go back on Done.
+    @State private var detentBeforeWardrobe: SheetDetent?
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Page { case home, trip, wardrobe }
+    private var page: Page { state.settingsOpen ? .wardrobe : trip.isOpen ? .trip : .home }
+
+    /// Enough for each page's minimised row, growing with the text size.
+    private var peekHeight: CGFloat {
+        let row: CGFloat = switch page {
+        case .home: 62
+        case .wardrobe: 58
+        case .trip: trip.destination != nil && trip.editing == nil ? 57 : 66
+        }
+        return GameSheet<EmptyView, EmptyView>.grabberHeight + row * min(textScale, 1.8)
+    }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             MetalView(state: state)
                 .ignoresSafeArea()
                 .gesture(DragGesture().onChanged { g in
@@ -27,55 +48,34 @@ struct GameView: View {
                 }.onEnded { _ in zoomStart = nil })
                 .accessibilityHidden(true)
 
-            VStack(spacing: 0) {
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let street = state.street {
-                            Pill(text: street, weight: .bold).accessibilityIdentifier("street")
-                        }
-                        Pill(text: "\(state.backend) · \(state.fps) fps", weight: .medium).opacity(0.8)
-                        HUDButton(title: TripCopy.title, icon: "magnifyingglass") { trip.open(with: state.tripLocation) }
-                            .accessibilityIdentifier("planTrip")
-                    }
-                    Spacer()
-                    Button { state.settingsOpen = true } label: {
-                        Image(systemName: "tshirt.fill").font(.title3).foregroundStyle(ink)
-                            .frame(width: 48, height: 48).background(cream.opacity(0.92), in: Circle())
-                    }
-                    .accessibilityLabel("Settings").accessibilityIdentifier("settings")
-                }
-                .padding(.horizontal, 16).padding(.top, 6)
-                Spacer()
-                if let notice = state.mapNotice ?? state.error { Pill(text: notice, weight: .semibold).padding(.bottom, 12) }
-                HStack(alignment: .bottom) {
-                    Joystick(state: state)
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 8) {
-                        if state.useMyLocation && state.wandering {
-                            HUDButton(title: "Back to me", icon: "scope") { state.returnToFix = true }
-                                .accessibilityIdentifier("backToMe")
-                        }
-                        HUDButton(title: state.useMyLocation ? "Back to Sydney" : "Use my location",
-                                  icon: state.useMyLocation ? "building.2.fill" : "location.fill") {
-                            state.useMyLocation.toggle()
-                        }
-                        .accessibilityIdentifier("locationMode")
-                    }
-                }
-                .padding(.horizontal, 20).padding(.bottom, 6)
-                Link(destination: MapAttribution.copyright) {
-                    Text(MapAttribution.text).font(.system(size: 11, weight: .medium, design: .rounded))
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .foregroundStyle(ink).background(cream.opacity(0.85), in: Capsule())
-                }
-                .accessibilityIdentifier("attribution")
-            }
-            .opacity(state.settingsOpen || trip.isOpen ? 0 : 1)
-            .animation(.easeOut(duration: 0.2), value: state.settingsOpen || trip.isOpen)
+            topHUD
 
-            // Apple Maps-style trip planning: a full-screen map over the game, with its own sheet.
-            TripMapScreen(planner: trip, state: state)
+            GeometryReader { geo in
+                GameSheet(detent: $detent, available: geo.size.height, peekHeight: peekHeight,
+                          bottomInset: geo.safeAreaInsets.bottom,
+                          onCover: { [state] in state.sheetCover = $0 }) {
+                    pageView
+                        .id(page)
+                        .transition(.opacity)
+                } accessory: {
+                    floatingControls
+                }
+            }
+            // The keyboard never resizes the sheet; it pads the page inside instead.
+            .ignoresSafeArea(.keyboard)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: page)
+        .onChange(of: state.settingsOpen) { _, open in
+            if open {
+                detentBeforeWardrobe = detent
+                detent = .half       // she is framed in the space above it
+            } else {
+                detent = detentBeforeWardrobe ?? .peek
+                detentBeforeWardrobe = nil
+            }
+        }
+        .onChange(of: trip.isOpen) { _, open in if !open { detent = .peek } }
+        .onChange(of: trip.gameRoute, initial: true) { _, r in state.route = r }
         .alert("Location is off", isPresented: $state.locationBlocked) {
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -84,19 +84,126 @@ struct GameView: View {
         } message: {
             Text("Allow Petal Path to use your location to walk where you are.")
         }
-        .sheet(isPresented: $state.settingsOpen) {
-            SettingsView(state: state)
-                .presentationDetents([.fraction(0.56), .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.56)))
-                .presentationBackground(cream)
-                .presentationCornerRadius(26)
-        }
         #if DEBUG
         .task {
+            if state.settingsOpen { detentBeforeWardrobe = .peek; detent = .half }
             try? await Task.sleep(for: .seconds(1))     // let the scene publish a position first
-            trip.applyLaunchHooks(state.tripLocation)
+            trip.applyLaunchHooks(tripLocator.snapshot(state.tripLocation))
         }
         #endif
+    }
+
+    @ViewBuilder private var pageView: some View {
+        switch page {
+        case .wardrobe:
+            SettingsView(state: state) { state.settingsOpen = false }
+        case .trip:
+            TripSheet(planner: trip, state: state, locator: tripLocator, detent: $detent)
+        case .home:
+            HomeSheet(state: state, helpMap: trip.helpMap,
+                      search: {
+                          // Start the glide with the tap, not a frame later when the trip page appears.
+                          detent = .full
+                          trip.open(with: tripLocator.snapshot(state.tripLocation))
+                      },
+                      wardrobe: { state.settingsOpen = true },
+                      openGap: { g in
+                          detent = .half
+                          trip.openGap(g, with: tripLocator.snapshot(state.tripLocation))
+                      })
+        }
+    }
+
+    /// Street and status along the top, with the trip pointer. Fixed: the sheet slides under it.
+    private var topHUD: some View {
+        VStack {
+            HStack(alignment: .top, spacing: 8) {
+                // Out of her face in the dressing room.
+                if page != .wardrobe {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let street = state.street {
+                            Pill(text: street, weight: .bold).accessibilityIdentifier("street")
+                        }
+                        Pill(text: "\(state.backend) · \(state.fps) fps", weight: .medium).opacity(0.8)
+                    }
+                }
+                Spacer()
+                if let route = state.route, page != .wardrobe {
+                    DestinationPointer(state: state, route: route) {
+                        if !trip.isOpen { trip.open(with: tripLocator.snapshot(state.tripLocation)) }
+                        if detent == .peek { detent = .half }
+                    }
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 6)
+            Spacer()
+        }
+    }
+
+    /// The joystick and quick controls. They ride on the sheet's top edge, moving with it for free.
+    private var floatingControls: some View {
+        VStack(spacing: 12) {
+            if let notice = state.mapNotice ?? state.error { Pill(text: notice, weight: .semibold) }
+            HStack(alignment: .bottom) {
+                if page != .wardrobe { Joystick(state: state) }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 8) {
+                    if state.useMyLocation && state.wandering {
+                        HUDButton(title: "Back to me", icon: "scope") { state.returnToFix = true }
+                            .accessibilityIdentifier("backToMe")
+                    }
+                    Link(destination: MapAttribution.copyright) {
+                        Text(MapAttribution.text).font(.system(size: 11, weight: .medium, design: .rounded))
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .foregroundStyle(ink).background(cream.opacity(0.85), in: Capsule())
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("attribution")
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+}
+
+/// Points from the character towards the trip's destination, turning with the camera, the way a
+/// game marks an objective off screen. Straight-line distance only: it is not a route or guidance.
+struct DestinationPointer: View {
+    @ObservedObject var state: GameState
+    var route: GameRoute
+    var action: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            let here = state.characterCoordinate
+            let metres = here.distance(to: route.destination)
+            let a = Mercator.project(here), b = Mercator.project(route.destination)
+            let bearing = atan2(b.x - a.x, a.y - b.y)            // clockwise from north; Mercator y runs south
+            let near = metres < 40
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    Image(systemName: near ? "sparkles" : "location.north.fill")
+                        .font(.body.weight(.bold)).foregroundStyle(cream)
+                        .rotationEffect(near ? .zero : .radians(bearing + Double(state.cameraYaw)))
+                        .frame(width: 32, height: 32)
+                        .background(Color(red: 0.70, green: 0.29, blue: 0.42), in: Circle())
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(route.name).font(.system(.caption, design: .rounded, weight: .bold)).lineLimit(1)
+                        Text(near ? TripCopy.nearDestination : TripCopy.distance(metres))
+                            .font(.system(.caption2, design: .rounded, weight: .semibold)).monospacedDigit()
+                            .opacity(0.8)
+                    }
+                    .foregroundStyle(ink)
+                }
+                .padding(.leading, 5).padding(.trailing, 12).padding(.vertical, 5)
+                .frame(maxWidth: 200, minHeight: 44, alignment: .leading)
+                .background(cream.opacity(0.94), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(near ? "\(route.name). \(TripCopy.nearDestination)" : TripCopy.towards(route.name, metres: metres))
+            .accessibilityHint("Shows the trip.")
+            .accessibilityIdentifier("destinationPointer")
+        }
     }
 }
 
@@ -107,6 +214,7 @@ struct HUDButton: View {
             Label(title, systemImage: icon)
                 .font(.system(.subheadline, design: .rounded, weight: .semibold))
                 .padding(.horizontal, 14).padding(.vertical, 11)
+                .frame(minHeight: 44)
                 .foregroundStyle(ink).background(cream.opacity(0.92), in: Capsule())
         }
     }

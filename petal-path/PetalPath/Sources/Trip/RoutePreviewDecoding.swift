@@ -34,7 +34,8 @@ enum RoutePreviewDecoding {
             throw RoutePlanningError.invalidResponse
         }
         let s = d.summary
-        return RoutePlan(
+        let legs = d.legs.compactMap(\.value)
+        var plan = RoutePlan(
             routeMetres: s.routeM, streetMetres: s.streetM, connectorMetres: s.connectorM ?? 0, endpointGapMetres: s.endpointGapM ?? 0,
             evidence: s.evidenceM.model, designation: s.designationM?.model ?? DesignationMetres(),
             imagery: s.imageryAgeM?.model ?? ImageryAgeMetres(), imageryMonths: s.imageryMonths?.model,
@@ -42,12 +43,38 @@ enum RoutePreviewDecoding {
             connectors: s.connectors?.count ?? 0, observations: s.observations?.count ?? 0,
             flaggedObservations: s.observations?.flaggedUncertain ?? 0,
             slope: d.slopeObservations?.model ?? SlopeObservations(),
-            warnings: d.warnings.enumerated().map { i, w in w.model(i) }, warningsTruncated: d.warningsTruncated ?? false,
-            legs: d.legs.map(\.model),
+            warnings: d.warnings.compactMap(\.value).enumerated().map { i, w in w.model(i) },
+            warningsTruncated: d.warningsTruncated ?? false,
+            legs: legs.map(\.model),
             origin: d.endpoints?.origin.model, destination: d.endpoints?.destination.model,
             limits: d.limits ?? [],
             release: ReleaseInfo(id: d.release?.id, publishedAt: d.release?.publishedAt, graphVersion: d.graphVersion,
                                  asOfDate: d.asOfDate, policyVersion: d.policyVersion))
+        plan.tier = PlanTier(code: d.planTier)
+        plan.mappedPathMetres = s.mappedPathM ?? 0
+        plan.knownProblemMetres = s.knownProblemM ?? 0
+        plan.grade = s.gradeM?.model
+        plan.gradeSource = s.gradeSource.map { GradeSource(name: $0.name ?? "an elevation model", approximate: $0.approximate ?? true) }
+        plan.unreadItems = (d.legs.count - legs.count) + d.warnings.filter { $0.value == nil }.count
+        return plan
+    }
+
+    // MARK: Health
+
+    /// `GET /v1/health`: ready, still loading, or something else.
+    static func health(status: Int, data: Data, retryAfter: String?) -> RouteServiceHealthReply {
+        if status == 200, let d = try? decoder.decode(HealthDTO.self, from: data) {
+            return .ready(RouteServiceHealth(
+                status: d.status, apiVersion: d.apiVersion, releaseId: d.releaseId, graphVersion: d.graphVersion,
+                instance: d.instance.map {
+                    .init(startedAt: $0.startedAt, uptimeSeconds: $0.uptimeS, startupSeconds: $0.startupS,
+                          snapshotSource: $0.snapshotSource, loadedAt: $0.loadedAt)
+                }))
+        }
+        if status == 503, case .planning(.loading) = failure(status: status, data: data) {
+            return .loading(retryAfter: retryAfter.flatMap { Double($0.trimmingCharacters(in: .whitespaces)) })
+        }
+        return .other(status: status)
     }
 
     // MARK: Coverage
@@ -68,6 +95,13 @@ enum RoutePreviewDecoding {
     }
 
     // MARK: Errors
+
+    /// `details.straight_line_m` on a no-route answer, when the service sent it.
+    static func straightLineMetres(_ data: Data) -> Double? {
+        struct Envelope: Decodable { struct E: Decodable { var details: D? }; var error: E }
+        struct D: Decodable { var straightLineM: Double? }
+        return (try? decoder.decode(Envelope.self, from: data))?.error.details?.straightLineM
+    }
 
     static func failure(status: Int, data: Data) -> Failure {
         struct Envelope: Decodable { struct E: Decodable { var code: String; var details: Details? }; var error: E }
@@ -152,13 +186,50 @@ private struct DesignationDTO: Decodable {
     }
 }
 
+/// Decodes one element, or nothing when it doesn't fit, so one unfamiliar entry from a newer
+/// service never makes the whole route unreadable.
+private struct Lossy<T: Decodable>: Decodable {
+    var value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
+private struct GradeDTO: Decodable {
+    var maxPct: Double?; var gentleM: Double?; var moderateM: Double?; var steepM: Double?; var noDataM: Double?
+    var model: GradeMetres { GradeMetres(gentle: gentleM ?? 0, moderate: moderateM ?? 0, steep: steepM ?? 0, noData: noDataM ?? 0) }
+}
+
 private struct SummaryDTO: Decodable {
+    struct Source: Decodable { var name: String?; var approximate: Bool? }
     struct Crossings: Decodable { var count: Int; var sharedSurfaceTransitions: Int? }
     struct Count: Decodable { var count: Int }
     struct Observations: Decodable { var count: Int; var flaggedUncertain: Int? }
     var routeM: Double; var streetM: Double; var connectorM: Double?; var endpointGapM: Double?
     var evidenceM: EvidenceDTO; var designationM: DesignationDTO?; var imageryAgeM: ImageryDTO?
     var imageryMonths: MonthsDTO?; var crossings: Crossings?; var connectors: Count?; var observations: Observations?
+    var mappedPathM: Double?; var knownProblemM: Double?
+    // Optional extras: one that doesn't fit is treated as absent, never as a broken route.
+    var gradeM: GradeDTO?; var gradeSource: Source?
+    enum CodingKeys: String, CodingKey {
+        case routeM, streetM, connectorM, endpointGapM, evidenceM, designationM, imageryAgeM, imageryMonths, crossings,
+             connectors, observations, mappedPathM, knownProblemM, gradeM, gradeSource
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        routeM = try c.decode(Double.self, forKey: .routeM); streetM = try c.decode(Double.self, forKey: .streetM)
+        connectorM = try c.decodeIfPresent(Double.self, forKey: .connectorM)
+        endpointGapM = try c.decodeIfPresent(Double.self, forKey: .endpointGapM)
+        evidenceM = try c.decode(EvidenceDTO.self, forKey: .evidenceM)
+        designationM = try c.decodeIfPresent(DesignationDTO.self, forKey: .designationM)
+        imageryAgeM = try c.decodeIfPresent(ImageryDTO.self, forKey: .imageryAgeM)
+        imageryMonths = try c.decodeIfPresent(MonthsDTO.self, forKey: .imageryMonths)
+        crossings = try c.decodeIfPresent(Crossings.self, forKey: .crossings)
+        connectors = try c.decodeIfPresent(Count.self, forKey: .connectors)
+        observations = try c.decodeIfPresent(Observations.self, forKey: .observations)
+        mappedPathM = try? c.decodeIfPresent(Double.self, forKey: .mappedPathM)
+        knownProblemM = try? c.decodeIfPresent(Double.self, forKey: .knownProblemM)
+        gradeM = try? c.decodeIfPresent(GradeDTO.self, forKey: .gradeM)
+        gradeSource = try? c.decodeIfPresent(Source.self, forKey: .gradeSource)
+    }
 }
 
 private struct EndpointDTO: Decodable {
@@ -211,14 +282,60 @@ private struct LegDTO: Decodable {
     var streetName: String?; var crossedStreet: String?; var facing: String?; var designation: String?
     var evidenceM: EvidenceDTO?; var imageryAgeM: ImageryDTO?; var imageryMonths: MonthsDTO?
     var observations: Int?; var flaggedUncertain: Int?; var which: String?; var nearbyObservations: Nearby?
+    var knownProblems: [String]?; var grade: GradeDTO?; var mapped: Mapped?
+    var osmWayIds: [Int]?; var highway: String?; var name: String?; var surface: String?; var width: String?
+    var incline: String?; var wheelchair: String?
+
+    struct Mapped: Decodable {
+        var osmNodeId: Int?; var crossing: String?; var kerb: String?; var tactilePaving: String?; var signals: Bool?
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case index, kind, geometry, lengthM, streetName, crossedStreet, facing, designation, evidenceM, imageryAgeM,
+             imageryMonths, observations, flaggedUncertain, which, nearbyObservations, knownProblems, grade, mapped,
+             osmWayIds, highway, name, surface, width, incline, wheelchair
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        index = try c.decode(Int.self, forKey: .index); kind = try c.decode(String.self, forKey: .kind)
+        geometry = try c.decodeIfPresent(GeometryDTO.self, forKey: .geometry)
+        lengthM = try c.decodeIfPresent(Double.self, forKey: .lengthM)
+        streetName = try c.decodeIfPresent(String.self, forKey: .streetName)
+        crossedStreet = try c.decodeIfPresent(String.self, forKey: .crossedStreet)
+        facing = try c.decodeIfPresent(String.self, forKey: .facing)
+        designation = try c.decodeIfPresent(String.self, forKey: .designation)
+        evidenceM = try c.decodeIfPresent(EvidenceDTO.self, forKey: .evidenceM)
+        imageryAgeM = try c.decodeIfPresent(ImageryDTO.self, forKey: .imageryAgeM)
+        imageryMonths = try c.decodeIfPresent(MonthsDTO.self, forKey: .imageryMonths)
+        observations = try c.decodeIfPresent(Int.self, forKey: .observations)
+        flaggedUncertain = try c.decodeIfPresent(Int.self, forKey: .flaggedUncertain)
+        which = try c.decodeIfPresent(String.self, forKey: .which)
+        nearbyObservations = try c.decodeIfPresent(Nearby.self, forKey: .nearbyObservations)
+        // Newer, optional fields. One that doesn't fit is read as absent rather than losing the leg.
+        knownProblems = try? c.decodeIfPresent([String].self, forKey: .knownProblems)
+        grade = try? c.decodeIfPresent(GradeDTO.self, forKey: .grade)
+        mapped = try? c.decodeIfPresent(Mapped.self, forKey: .mapped)
+        osmWayIds = try? c.decodeIfPresent([Int].self, forKey: .osmWayIds)
+        highway = try? c.decodeIfPresent(String.self, forKey: .highway)
+        name = try? c.decodeIfPresent(String.self, forKey: .name)
+        surface = try? c.decodeIfPresent(String.self, forKey: .surface)
+        width = try? c.decodeIfPresent(String.self, forKey: .width)
+        incline = try? c.decodeIfPresent(String.self, forKey: .incline)
+        wheelchair = try? c.decodeIfPresent(String.self, forKey: .wheelchair)
+    }
 
     var model: RouteLeg {
+        let points = geometry?.points ?? []
         let kind: RouteLeg.Kind = switch self.kind {
         case "footpath_side": .footpath
+        case "mapped_path": .mappedPath
+        case "crossing": .crossing
         case "shared_surface_transition": .sharedSurfaceTransition
         case "connector": .connector
         case "endpoint_gap": .endpointGap
-        default: .crossing     // an unfamiliar junction step is shown as an unchecked crossing
+        // An unfamiliar junction step (one point) is shown as an unchecked crossing; anything else generically.
+        default: points.count == 1 ? .crossing : .unrecognised
         }
         let designation: Designation? = switch self.designation {
         case "ordinary": .ordinary
@@ -229,7 +346,7 @@ private struct LegDTO: Decodable {
         }
         return RouteLeg(
             id: index, kind: kind, coordinates: geometry?.points ?? [], lengthMetres: lengthM,
-            streetName: streetName ?? crossedStreet, facing: facing, designation: designation,
+            streetName: streetName ?? crossedStreet ?? (kind == .mappedPath ? name : nil), facing: facing, designation: designation,
             evidence: evidenceM?.model, imagery: imageryAgeM?.model, imageryMonths: imageryMonths?.model,
             observations: observations, flaggedUncertain: flaggedUncertain,
             gapEnd: which == "origin" ? .origin : which == "destination" ? .destination : nil,
@@ -238,7 +355,15 @@ private struct LegDTO: Decodable {
                                            kerbRampLipOrStep: $0.kerbRampRaisedLipOrStep ?? 0,
                                            crossingUnmodifiedKerb: $0.crossingUnmodifiedKerb ?? 0,
                                            crossingSteps: $0.crossingSteps ?? 0, crossingLevelOrRamp: $0.crossingLevelOrRamp ?? 0)
-            })
+            },
+            knownProblems: knownProblems ?? [],
+            grade: grade.map { LegGrade(maxPercent: $0.maxPct, metres: $0.model) },
+            mapped: mapped.map { MappedCrossing(osmNodeId: $0.osmNodeId, crossing: $0.crossing, kerb: $0.kerb,
+                                                tactilePaving: $0.tactilePaving, signals: $0.signals) },
+            mappedTags: kind == .mappedPath
+                ? MappedPathTags(osmWayIds: osmWayIds ?? [], highway: highway, name: name, surface: surface, width: width,
+                                 incline: incline, wheelchair: wheelchair) : nil,
+            rawKind: kind == .unrecognised ? self.kind : nil)
     }
 }
 
@@ -285,7 +410,26 @@ private struct PreviewDTO: Decodable {
     var apiVersion: String; var status: String; var navigationAllowed: Bool
     var release: ReleaseDTO?; var graphVersion: String?; var policyVersion: String?; var asOfDate: String?
     var endpoints: EndpointsDTO?; var summary: SummaryDTO; var slopeObservations: SlopeDTO?
-    var warnings: [WarningDTO]; var warningsTruncated: Bool?; var legs: [LegDTO]; var limits: [String]?
+    var warnings: [Lossy<WarningDTO>]; var warningsTruncated: Bool?; var legs: [Lossy<LegDTO>]; var limits: [String]?
+    var planTier: String?
+}
+
+private struct HealthDTO: Decodable {
+    struct Instance: Decodable {
+        var startedAt: String?; var uptimeS: Double?; var startupS: Double?; var snapshotSource: String?; var loadedAt: String?
+    }
+    var status: String?; var apiVersion: String?; var releaseId: Int?; var graphVersion: String?
+    // Optional: an older service has no instance block, and one that doesn't fit reads as absent.
+    var instance: Instance?
+    enum CodingKeys: String, CodingKey { case status, apiVersion, releaseId, graphVersion, instance }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = try? c.decodeIfPresent(String.self, forKey: .status)
+        apiVersion = try? c.decodeIfPresent(String.self, forKey: .apiVersion)
+        releaseId = try? c.decodeIfPresent(Int.self, forKey: .releaseId)
+        graphVersion = try? c.decodeIfPresent(String.self, forKey: .graphVersion)
+        instance = try? c.decodeIfPresent(Instance.self, forKey: .instance)
+    }
 }
 
 private struct CoverageDTO: Decodable {
