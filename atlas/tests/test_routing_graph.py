@@ -37,7 +37,8 @@ def crossings(route) -> list[dict]:
     return [leg for leg in route['legs'] if leg['kind'] == 'crossing']
 
 
-STRICT = Policy(reach_max_m=0)      # strict nearest-side matching only, no extended fallback
+STRICT = Policy(reach_max_m=0, relaxed_fallback=False)   # strict nearest-side matching only, no fallbacks
+NO_RELAXED = Policy(relaxed_fallback=False)               # extended matching, but no 'through known problems'
 
 
 def fail(r: Router, a, b) -> RouteError:
@@ -121,7 +122,8 @@ def test_reaching_the_far_side_of_a_side_street_crosses_it():
 def test_disconnected_component_is_no_route():
     err = fail(router(policy=STRICT), (50, 306), (50, 6))
     assert (err.status, err.code, err.details) == (404, 'no_route', {
-        'reason': 'disconnected', 'origin_in_main_network': False, 'destination_in_main_network': True})
+        'reason': 'disconnected', 'origin_in_main_network': False, 'destination_in_main_network': True,
+        'straight_line_m': pytest.approx(300, abs=1)})
 
 
 # --- exclusions -----------------------------------------------------------------
@@ -307,10 +309,10 @@ def test_endpoint_gap_is_reported_and_never_part_of_the_route():
 def test_too_far_and_outside_coverage():
     err = fail(router(policy=STRICT), (130, 50), (170, 6))
     assert (err.code, err.details['which'], err.details['max_m']) == ('too_far_from_network', 'origin', 40.0)
-    err = fail(router(policy=Policy(reach_max_m=30)), (130, 50), (170, 6))
+    err = fail(router(policy=Policy(reach_max_m=30, relaxed_fallback=False)), (130, 50), (170, 6))
     assert (err.code, err.details['which'], err.details['max_m']) == ('too_far_from_network', 'origin', 30)
     err = fail(router(), (130, 6), (500, 0))
-    assert (err.code, err.details) == ('outside_coverage', {'which': 'destination'})
+    assert (err.code, err.details) == ('outside_coverage', {'which': 'destination', 'straight_line_m': pytest.approx(370, abs=1)})
 
 
 def test_matching_never_jumps_across_a_street():

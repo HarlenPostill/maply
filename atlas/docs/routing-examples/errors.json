@@ -5,7 +5,8 @@
       "code": "outside_coverage",
       "message": "The destination is outside the surveyed area.",
       "details": {
-        "which": "destination"
+        "which": "destination",
+        "straight_line_m": 370.5
       }
     }
   },
@@ -16,7 +17,8 @@
       "message": "No usable footpath within 30 m of the origin.",
       "details": {
         "which": "origin",
-        "max_m": 30.0
+        "max_m": 30.0,
+        "straight_line_m": 76.7
       }
     }
   },
@@ -28,7 +30,8 @@
       "details": {
         "reason": "disconnected",
         "origin_in_main_network": false,
-        "destination_in_main_network": true
+        "destination_in_main_network": true,
+        "straight_line_m": 386.8
       }
     }
   },
@@ -48,7 +51,7 @@
       "code": "snapshot_changed",
       "message": "The atlas changed since the client last read it.",
       "details": {
-        "graph_version": "r1-9cbb31d9e384"
+        "graph_version": "r1-65cc0f9efb88"
       }
     }
   },

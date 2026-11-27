@@ -11,14 +11,42 @@ navigation or turn-by-turn guidance.
   from a synthetic test town (`tests/test_routing_examples.py`). The test fails when they drift
   from the code. Regenerate them with `UPDATE_ROUTING_EXAMPLES=1 uv run pytest tests/test_routing_examples.py`.
 
+## Always an answer: plan tiers
+
+Every route says how it was planned in `plan_tier`. The service tries each tier in turn and
+returns the first that works, so a stronger tier always wins:
+
+| `plan_tier` | When | What it means |
+| --- | --- | --- |
+| `surveyed` | Both ends match the footpath beside them | Survey footpath, crossings and connectors only |
+| `surveyed_extended` | An end needed the 250 m nearest-usable-footpath fallback | As above, with the extended endpoint flagged |
+| `mapped_paths` | The route or an end uses an OpenStreetMap path | Includes `mapped_path` legs or OSM mid-block crossings, which Maply never surveyed |
+| `through_known_problems` | No route avoids footpath the survey or OSM excluded | Goes through it at a heavy cost. Every such stretch carries `known_problems` and a prominent warning. |
+
+Only `outside_coverage`, `same_location` and true disconnection (nothing within 250 m, or no path at all
+even through exclusions) still answer with an error. Those errors carry `details.straight_line_m`, so the
+app can offer Apple Maps' standard walking route or a straight line, clearly labelled as not Maply data.
+
+Evidence never moves up a level: `observed` (a survey photo) > `mapped` (an OpenStreetMap tag) >
+`inferred` (geometry) > `unknown`.
+
 ## Run it locally
 
 ```bash
 cd atlas
 uv sync
 uv run python -m atlas designations   # after a street-file change: writes var/osm_way_designations.json
-uv run python -m atlas serve          # http://127.0.0.1:8765  (--host, --port, --refresh-s)
+uv run python -m atlas osm            # OSM paths, crossings, kerbs, sidewalks: var/osm_pedestrian.json (Overpass)
+uv run python -m atlas snapshot       # the routing artifact: var/route_snapshot.json.gz (publish also writes it)
+uv run python -m atlas elevation      # NSW 5 m elevation along every street and path: var/elevation_samples.json
+uv run python -m atlas serve          # http://127.0.0.1:8765, reading the database
+uv run python -m atlas serve --snapshot   # the same API from the routing artifact, with no database at all
 ```
+
+`osm`, `elevation` and `designations` files are optional inputs. Without the OSM file there are no mapped
+paths, OSM crossings or contradicted absences. Without the elevation file every `grade` is `null`.
+`elevation` reuses samples for lines whose geometry has not changed, so re-running it after a publish only
+samples what is new.
 
 `serve` reads `ATLAS_DATABASE_URL` (environment or `atlas/.env`):
 
@@ -61,8 +89,11 @@ pedestrian or shared-zone allowance, and `designation_unavailable` is listed in 
 
 ## `GET /v1/health`
 
-`200 {"status": "ready", "api_version", "release_id", "graph_version"}`, or
-`503 data_unavailable` while loading.
+`200 {"status": "ready", "api_version", "release_id", "graph_version", "instance"}`, or
+`503 data_unavailable` while loading. `instance` is `{started_at, uptime_s, startup_s, snapshot_source,
+loaded_at}`: when the process started, how long it took to be ready, and whether the snapshot came from
+the routing artifact (`file`) or the database. The app's debug "Wake route service" button uses it to
+tell a cold start from an already-awake service.
 
 ## `GET /v1/coverage`
 
@@ -97,8 +128,13 @@ Response `200` ([`route-preview.json`](docs/routing-examples/route-preview.json)
 | Field | Meaning |
 | --- | --- |
 | `status`, `navigation_allowed` | Always `"unverified_preview"` and `false`. |
+| `plan_tier` | `surveyed`, `surveyed_extended`, `mapped_paths` or `through_known_problems` (see above). |
 | `endpoints.origin` / `endpoints.destination` | `requested`, `matched`, `gap_m`, `street_name`, `side` (`left`/`right` of the line direction, or `null` when matched to a junction), `facing` (compass side), `side_ambiguous`, `matching` (`nearest_side` or `extended`), `crossed_streets`. |
-| `summary.route_m` | `street_m + connector_m`. It excludes endpoint gaps and crossings, whose lengths are not measured. |
+| `summary.route_m` | `street_m + connector_m + mapped_path_m`. It excludes endpoint gaps and crossings, whose lengths are not measured. |
+| `summary.mapped_path_m` | Metres on OpenStreetMap paths, including the short joins to footpath sides. |
+| `summary.known_problem_m` | Metres over footpath or paths that would otherwise be excluded. Non-zero only for `through_known_problems`. |
+| `summary.grade_m` | `gentle_m` (< 5 %), `moderate_m` (5 to 8.33 %), `steep_m` (> 8.33 %, steeper than a 1:12 ramp) and `no_data_m`. These partition `street_m + mapped_path_m`. `null` without elevation data. |
+| `summary.grade_source` | `{"name", "approximate": true}`, or `null`. |
 | `summary.endpoint_gap_m` | Both endpoint gaps. Never part of the route and never assessed. |
 | `summary.evidence_m` | `observed_m`, `uncertain_m` and `unknown_m`. These **partition `street_m`**. |
 | `summary.designation_m` | `ordinary_m`, `designated_pedestrian_m`, `designated_shared_m` and `ambiguous_m`. These partition `street_m`. |
@@ -118,8 +154,9 @@ Legs:
 
 | `kind` | Fields |
 | --- | --- |
-| `footpath_side` | `street_name`, `side`, `facing`, `designation`, `designation_basis`, `osm_way_ids` (the OSM ways matched alongside, as provenance), `length_m`, `evidence_m` and `imagery_age_m` (each partitions the leg), `observations`, `flagged_uncertain`, `imagery_months`, LineString. |
-| `crossing` | `crossed_street`, `at`, `length_m: null`, `evidence: "unverified"`, Point. `nearby_observations` counts camera observations within 25 m of the junction that mention a kerb ramp (present, absent, raised lip or step) or a crossing (unmodified kerb, steps, level or ramp). Those counts are context only. A camera position cannot place a ramp at a particular kerb, so they never verify the crossing. |
+| `footpath_side` | `street_name`, `side`, `facing`, `designation`, `designation_basis`, `osm_way_ids` (the OSM ways matched alongside, as provenance), `length_m`, `evidence_m` and `imagery_age_m` (each partitions the leg), `observations`, `flagged_uncertain`, `imagery_months`, `known_problems` (exclusion reasons, usually empty), `grade` (`{max_pct, gentle_m, moderate_m, steep_m, no_data_m}` or `null`), LineString. |
+| `mapped_path` | `osm_way_ids`, `highway`, `name`, `surface`, `width`, `incline`, `wheelchair` (OSM tags, `null` when untagged), `length_m`, `evidence: "mapped"`, `grade`, `known_problems` (`mapped_steps`, `mapped_wheelchair_no`), LineString drawn on the OSM line itself. |
+| `crossing` | `crossed_street`, `at`, `length_m: null`, `evidence: "unverified"`, `mapped` (`null`, or the OSM facts: `{source, osm_node_id, crossing, kerb, tactile_paving, signals, at}`), Point. A crossing can be at a junction or, on a mapped path, mid-block. `nearby_observations` counts camera observations within 25 m of the junction that mention a kerb ramp (present, absent, raised lip or step) or a crossing (unmodified kerb, steps, level or ramp). Those counts are context only. A camera position cannot place a ramp at a particular kerb, so they never verify the crossing. |
 | `shared_surface_transition` | Moving across a designated pedestrian street or shared zone at a junction. Same fields as a crossing. |
 | `connector` | `length_m`, `evidence: "inferred"`, LineString. |
 | `endpoint_gap` | `which`, `length_m`, `evidence: "not_assessed"`, `matching`, `crossed_streets`. The straight line from the requested point to the match. It never claims that this ground is passable. |
@@ -128,8 +165,8 @@ Warning codes:
 
 | Severity | Codes |
 | --- | --- |
-| `prominent` | `crossing_unverified`, `shared_surface_transition_unverified`, `connector_inferred`, `endpoint_extended_match`, `footpath_unknown`, `steep_slope_observed`, `temporary_obstruction_observed`, `flagged_observation` (when the flagged photo showed a missing footpath or an unrecorded-permanence blockage), `blocking_permanence_unknown`, `narrowed_passage`, `footpath_interrupted`, `missing_surface_observed`, `driveway_lip_or_channel`, `endpoint_side_ambiguous` |
-| `info` | `endpoint_gap_not_assessed`, `flagged_observation` (otherwise), `hazard_observed`, `surface_concern`, `driveway_dips`, `driveway_tilts_sideways`, `driveway_interrupted`, `no_separate_footpath` |
+| `prominent` | `route_uses_excluded_footpath`, `mapped_path_unsurveyed`, `mapped_raised_kerb`, `mapped_steps`, `steep_grade_mapped`, `footpath_absent_contradicted`, `crossing_unverified`, `shared_surface_transition_unverified`, `connector_inferred`, `endpoint_extended_match`, `footpath_unknown`, `steep_slope_observed`, `temporary_obstruction_observed`, `flagged_observation` (when the flagged photo showed a missing footpath or an unrecorded-permanence blockage), `blocking_permanence_unknown`, `narrowed_passage`, `footpath_interrupted`, `missing_surface_observed`, `driveway_lip_or_channel`, `endpoint_side_ambiguous` |
+| `info` | `moderate_grade_mapped`, `mapped_surface_unpaved`, `endpoint_gap_not_assessed`, `flagged_observation` (otherwise), `hazard_observed`, `surface_concern`, `driveway_dips`, `driveway_tilts_sideways`, `driveway_interrupted`, `no_separate_footpath` |
 
 ### Evidence lengths
 
@@ -172,11 +209,11 @@ tag, and none says `steep`.
 | 400 | `invalid_request` | `{"fields": ["origin.lat", …]}` (field names only, never values) |
 | 413 | `payload_too_large` | `{"max_bytes": 4096}` |
 | 415 | `unsupported_media_type` | |
-| 422 | `outside_coverage` | `{"which": "origin" \| "destination"}` |
+| 422 | `outside_coverage` | `{"which": "origin" \| "destination", "straight_line_m"}` |
 | 422 | `too_far_from_network` | `{"which", "max_m"}`: 250 once extended matching has also failed, 40 with it off |
 | 422 | `no_eligible_footpath_nearby` | `{"which", "max_m", "excluded_nearby", "excluded_reasons"}`. The reasons are `fixed_barrier`, `fixed_barrier_flagged`, `footpath_absent` and `footpath_ends`. |
 | 422 | `same_location` | `{"distance_m"}` (under 5 m apart) |
-| 404 | `no_route` | `{"reason": "disconnected" \| "blocked_by_exclusions", "origin_in_main_network", "destination_in_main_network"}` |
+| 404 | `no_route` | `{"reason": "disconnected" \| "blocked_by_exclusions", "origin_in_main_network", "destination_in_main_network", "straight_line_m"}` |
 | 409 | `snapshot_changed` | `{"graph_version"}` |
 | 408 | `request_timeout` | `{"timeout_s": 10.0}` (the body did not arrive in time) |
 | 429 | `rate_limited` | `Retry-After` in seconds. Public deployment only (see below). |
@@ -227,11 +264,37 @@ If the client disconnects, the search is cancelled and the server answers 499 to
     `endpoint_extended_match` limit. `Policy(reach_max_m=0)` turns the fallback off.
 - **Costs.** Footpath metres. Uncertain stretches ×1.3 and unknown ×1.5, so observed footpath is
   preferred. 30 m-equivalent per crossing, 10 m per shared-surface transition, connectors ×1.5.
-  Slope and imagery age never change cost.
+  Mapped paths ×1.5 (unpaved or rough ×2.5). A crossing mapped with a raised kerb costs 60 m more; a
+  signalised or marked crossing mapped with lowered or flush kerbs costs 20 m instead of 30. Elevation
+  grades add 0.15 × the metres at 5 to 8.33 % and 1 × the metres steeper than 8.33 %. Survey slope tags
+  and imagery age never change cost.
+- **Mapped paths (OpenStreetMap).** Footways, paths, pedestrian ways, footway crossings and foot-allowed
+  cycleways that are not already atlas streets. Sidewalks (`footway=sidewalk`) are not added, because the
+  survey footpath sides already stand for them. Areas, indoor ways and private or `foot=no` ways are left out.
+  A path end, or a node shared with a sidewalk, within 18 m of a street centreline joins the footpath side
+  it lies on, at that point, unless the straight join crosses another street. Bridges and tunnels join only
+  at their ends. A mapped path that crosses a street centreline has an unverified crossing there. Steps and
+  `wheelchair=no` paths are excluded.
+- **OSM crossings at junctions.** A `highway=crossing` node within 25 m of a junction and 6 m of the crossed
+  arm gives that crossing its OSM type, kerbs (the worst of the node and the crossing way's end kerbs) and
+  tactile paving. It stays `evidence: "unverified"`.
+- **Contradicted absences.** A side piece excluded only for unflagged "footpath absent" photos, where an OSM
+  sidewalk runs along that side (within 15 m, within 30° of parallel) at and 5 m either side of every such
+  photo, is eligible at ×3 cost. Those stretches count as uncertain and carry `footpath_absent_contradicted`.
+- **Through known problems.** If every tier above fails, the search runs once more with excluded
+  footpath (×8 for missing footpath, ×20 for barriers and steps), excluded crossings (+300 m) and excluded
+  mapped paths (×20). It is never used while any other route exists.
+- **Grades.** NSW 5 m elevation samples every 10 m along each centreline and mapped path. The grade at a
+  sample is the height change across a 30 m window. Windows under 15 m, and grades over 20 % (bridges,
+  cuttings, model error), are `no_data`. Both footpath sides share their centreline's profile.
 - **Limits.** 4 concurrent searches, a 3 s compute budget, cancellation on disconnect, 4 KB
   bodies that must arrive within 10 s. The public deployment adds rate limits (below).
 
-## Policy `manual_chair_v1`
+## Policy `manual_chair_v2`
+
+`v2` keeps every `v1` rule below and adds the tiers, mapped paths, OSM crossings, contradicted absences
+and elevation grades described under the routing model. `Policy(relaxed_fallback=False)` restores the
+`v1` errors for routes that only exist through exclusions.
 
 All settled by the user; `policy.pending_decisions` is empty. "Flagged" means `needs_verification`.
 
@@ -299,8 +362,10 @@ class agree. In production every sample matched at least one way:
   crossing locations, signals, kerb heights or widths, and none at bends between two streets.
 - `camera_position_not_feature_position`: observations sit at the Street View camera, about
   1.3 m from the centreline.
-- `no_footway_network`: only seven road classes are mapped. No park, plaza or laneway paths,
-  service roads or steps.
+- `no_footway_network` (only without the OSM file): only seven road classes are mapped.
+- `osm_paths_mapped_not_surveyed`: OSM paths and crossings come from contributors' mapping, not Maply photos.
+- `grade_from_elevation_model`: grades are approximate and miss kerbs, short ramps and cross slopes.
+- `through_known_problems` (per route): the preview goes through excluded footpath.
 - `no_grade_separation`: bridges and tunnels are unknown. Streets that cross on the map are
   treated as meeting.
 - `width_not_measured`, `slope_categorical_only`, `imagery_age`, `approximate_boundary`.
@@ -348,6 +413,12 @@ differs from `serve` only in configuration and limits:
 - **Server.** uvicorn with no access log, no proxy-header rewriting, no `Server` header, at most 64
   connections, and keep-alive longer than the edge's 60 s idle timeout. No OpenAPI or docs routes.
   The coverage body is built once per graph.
+- **Routing artifact.** The image carries `var/route_snapshot.json.gz` (written by `publish` or `snapshot`),
+  plus the OSM and elevation files when present. When `ATLAS_API_SNAPSHOT_FILE` exists the service serves
+  from it and never contacts the database, so `atlas-db` can sleep and a cold start is container start plus
+  about 2.5 s. The file stores its content hash, and a file that does not match is refused. Without the
+  artifact the service falls back to reading the database as before. After a publish, redeploy with
+  `api/provision.sh` to serve the new release.
 - **Readiness.** The first snapshot is loaded before the port opens, so the Railway health check
   (`/v1/health`, 300 s) passes only on a ready service. If the database stays unreachable, the
   service starts anyway, answers 503 and keeps retrying. It refreshes every 30 minutes
@@ -358,7 +429,9 @@ differs from `serve` only in configuration and limits:
   connection strings with passwords, and a designations file with unexpected fields. The image runs
   as a non-root user and holds only locked runtime dependencies.
 
-Measured locally with the full release (52,483 observations): ready 6 s after start, about 270 MB
-resident, about 400 MB at peak while a new snapshot is swapped in. The free plan allows 512 MB.
+Measured locally with the full release (52,483 observations), from the artifact: ready 2.4 s after
+start, about 280 MB resident, about 350 MB at peak while a rebuilt graph is swapped in (a date rollover or
+a changed input file). Before the artifact and compaction: about 330 MB, and 400 MB at peak, after a
+54 s database read. The free plan allows 512 MB.
 
 Deploy and redeploy: `atlas/api/provision.sh` (see the [README](README.md#route-preview-api-on-railway)).

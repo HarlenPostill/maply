@@ -7,8 +7,9 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from atlas.routing.evidence import SLOPE_CATEGORIES
-from atlas.routing.geo import XY, dist, gap_blocked, locate, offset, segments_cross, substring
+from atlas.routing import grade as grade_model
+from atlas.routing.evidence import KERB_KEYS, SLOPE_CATEGORIES
+from atlas.routing.geo import EARTH_R, XY, dist, gap_blocked, locate, offset, segments_cross, substring
 from atlas.routing.graph import Element, Graph
 from atlas.routing.policy import API_VERSION, LIMITS
 
@@ -58,6 +59,61 @@ def _r(x):
     return None if x is None else round(x, 1)
 
 
+def haversine(a: tuple[float, float], b: tuple[float, float]) -> float:
+    (lng1, lat1), (lng2, lat2) = a, b
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lng2 - lng1) / 2) ** 2
+    return 2 * EARTH_R * math.asin(math.sqrt(min(1.0, h)))
+
+
+GRADE_KEYS = ('gentle_m', 'moderate_m', 'steep_m', 'no_data_m')
+PROBLEM_TEXT = {'footpath_absent': 'no footpath', 'footpath_ends': 'the footpath ending',
+                'fixed_barrier': 'a fixed barrier or steps', 'fixed_barrier_flagged': 'a fixed barrier or steps',
+                'mapped_steps': 'steps (mapped in OpenStreetMap)',
+                'mapped_wheelchair_no': 'a path mapped as not wheelchair accessible',
+                'steps_reported_nearby': 'steps near this junction', 'steps_reported_nearby_flagged': 'steps near this junction'}
+
+
+def problem_message(reasons) -> str:
+    what = ' and '.join(sorted({PROBLEM_TEXT.get(r, r.replace('_', ' ')) for r in reasons}))
+    return (f'Survey data shows {what} here. No route avoids it, so this preview goes this way. '
+            'Treat this part as likely impassable until someone checks it.')
+
+
+def crossing_message(street: str | None, mapped: dict | None) -> str:
+    name = street or 'an unnamed street'
+    if not mapped:
+        return f'Crossing {name}: the crossing point, kerb ramps and kerb heights are not known.'
+    kind = {'traffic_signals': 'a signalised crossing', 'marked': 'a marked crossing', 'zebra': 'a zebra crossing',
+            'uncontrolled': 'a marked crossing', 'unmarked': 'an unmarked crossing'}.get(mapped.get('crossing'), 'a crossing')
+    if mapped.get('signals') is True and kind == 'a crossing':
+        kind = 'a signalised crossing'
+    kerb = f' with {mapped["kerb"]} kerbs' if mapped.get('kerb') else ''
+    return (f'Crossing {name}: mapped in OpenStreetMap as {kind}{kerb}. Not checked by Maply; '
+            'kerb ramps and kerb heights are not known.')
+
+
+def _grade_acc() -> dict:
+    return {'max_pct': None, **dict.fromkeys(GRADE_KEYS, 0.0)}
+
+
+def _add_grade(acc: dict, el, lo: float, hi: float):
+    covered = 0.0
+    for gi in el.grades:
+        overlap = min(hi, gi.b) - max(lo, gi.a)
+        if overlap > 0:
+            covered += overlap
+            acc[gi.category + '_m'] += overlap
+            if gi.pct is not None and gi.category != 'no_data':
+                acc['max_pct'] = gi.pct if acc['max_pct'] is None else max(acc['max_pct'], gi.pct)
+    if hi - lo - covered > 1e-6:
+        acc['no_data_m'] += hi - lo - covered
+
+
+def _grade_out(acc: dict) -> dict:
+    return {'max_pct': acc['max_pct'], **{k: _r(acc[k]) for k in GRADE_KEYS}}
+
+
 class Router:
     def __init__(self, graph: Graph, timeout_s: float = 3.0, max_settled: int = 2_000_000):
         self.g, self.policy = graph, graph.policy
@@ -65,7 +121,7 @@ class Router:
 
     # -------------------------------------------------------------- matching
 
-    def candidates(self, which: str, lng: float, lat: float) -> list[Candidate]:
+    def candidates(self, which: str, lng: float, lat: float, relaxed: bool = False) -> list[Candidate]:
         g, policy = self.g, self.policy
         if not g.in_coverage(lng, lat):
             raise RouteError(422, 'outside_coverage', f'The {which} is outside the surveyed area.', {'which': which})
@@ -86,12 +142,12 @@ class Router:
                 excluded_near = True
                 continue
             if loc.clamped:
-                found.extend(self._corner_candidates(which, p, piece, loc))
+                found.extend(self._corner_candidates(which, p, piece, loc, relaxed))
                 continue
             sides = ['left', 'right'] if loc.distance < policy.side_ambiguous_m else ['left' if loc.cross > 0 else 'right']
             for side in sides:
                 el = piece['elements'][side]
-                if el.excluded:
+                if el.excluded and not relaxed:
                     excluded_near = True
                     nearest_excluded = min(nearest_excluded, loc.distance)
                     excluded_reasons.update(el.excluded)
@@ -101,6 +157,9 @@ class Router:
                 matched = ((shown[0][0] + shown[-1][0]) / 2, (shown[0][1] + shown[-1][1]) / 2)
                 found.append(Candidate(which, el, None, loc.along * el.scale, dist(p, matched), matched, p,
                                        len(sides) == 2, el.street_name, side, el.facing, loc.distance))
+        found.extend(self._mapped_candidates(which, p, policy.snap_max_m, relaxed, strict=True))
+        if found:
+            any_near = True
         # Never bypass an excluded footpath beside the point by matching to one farther away.
         found = [c for c in found if c.centre_m <= nearest_excluded + policy.excluded_bypass_m]
         if not found:
@@ -114,7 +173,31 @@ class Router:
         found.sort(key=lambda c: (c.gap_m, c.element.index if c.element else -1, c.corner or -1))
         return found[:8]
 
-    def _corner_candidates(self, which, p, piece, loc) -> list[Candidate]:
+    def _mapped_candidates(self, which: str, p, reach: float, relaxed: bool, strict: bool) -> list[Candidate]:
+        """Points on OpenStreetMap paths. A strict match must not cross a street to reach the path."""
+        g, policy = self.g, self.policy
+        best: dict[int, Candidate] = {}
+        for _, _, idx in g.mapped_grid.near(p, reach):
+            if idx in best:
+                continue
+            el = g.elements[idx]
+            if el.excluded and not relaxed:
+                continue
+            loc = locate(el.line, el.cum, p)
+            if loc.distance > reach:
+                continue
+            crossed = self._streets_crossed(p, loc.point)
+            if strict and (crossed or self._gap_crosses_street(p, loc.point, -1)):
+                continue
+            extra = policy.mapped_match_penalty_m
+            if not strict:
+                extra += policy.crossing_penalty_m * len(crossed) + policy.reach_penalty_m
+            best[idx] = Candidate(which, el, None, loc.along, loc.distance, loc.point, p, False, el.street_name, None,
+                                  None, loc.distance, extended=not strict, crossed_streets=crossed if not strict else [],
+                                  extra_cost=extra)
+        return list(best.values())
+
+    def _corner_candidates(self, which, p, piece, loc, relaxed=False) -> list[Candidate]:
         """The point lies beyond a street end: match it to the corner whose angle contains it."""
         g = self.g
         e = piece['edge']
@@ -129,13 +212,13 @@ class Router:
             chosen = [corners[g._sector(ends, angle)]]
         out = []
         for c in chosen:
-            if not any(not g.elements[i].excluded for i in g.adj.get(c, [])):
+            if not g.adj.get(c) and not (relaxed and g.adj_excluded.get(c)):
                 continue
             out.append(Candidate(which, None, c, 0.0, dist(p, q), q, p, len(chosen) > 1,
                                  piece['street_name'], None, None, dist(p, q)))
         return out
 
-    def extended_candidates(self, which: str, lng: float, lat: float) -> list[Candidate]:
+    def extended_candidates(self, which: str, lng: float, lat: float, relaxed: bool = False) -> list[Candidate]:
         """The nearest eligible footpath sides within reach_max_m, on either side of any street.
 
         Used only when strict matching finds nothing, or nothing connected. The straight gap may cross
@@ -155,7 +238,7 @@ class Router:
                 continue
             for side in ('left', 'right'):
                 el = piece['elements'][side]
-                if el.excluded:
+                if el.excluded and not relaxed:
                     continue
                 total = el.cum[-1]
                 shown = offset(substring(el.line, el.cum, max(loc.along - 0.5, 0), min(loc.along + 0.5, total)),
@@ -170,9 +253,13 @@ class Router:
                               el.facing, loc.distance, extended=True, crossed_streets=crossed, extra_cost=cost - policy.gap_weight * gap)
                 if el.index not in best or cost < best[el.index].extra_cost + policy.gap_weight * best[el.index].gap_m:
                     best[el.index] = c
+        for c in self._mapped_candidates(which, p, policy.reach_max_m, relaxed, strict=False):
+            if c.element.index not in best:
+                best[c.element.index] = c
         ranked = sorted(best.values(), key=lambda c: (c.extra_cost + policy.gap_weight * c.gap_m, c.element.index))
-        main = g.main_component
-        in_main = [c for c in ranked if g.component_eligible[c.element.u] == main]
+        main = g.main_component_all if relaxed else g.main_component
+        comp = g.component_all if relaxed else g.component_eligible
+        in_main = [c for c in ranked if comp[c.element.u] == main]
         out = ranked[:8]
         out += [c for c in in_main[:4] if all(c is not o for o in out)]
         return out
@@ -190,6 +277,14 @@ class Router:
     # ---------------------------------------------------------------- search
 
     def route(self, origin: tuple[float, float], destination: tuple[float, float], cancel=None) -> dict:
+        try:
+            return self._route(origin, destination, cancel)
+        except RouteError as e:
+            if e.code in ('outside_coverage', 'too_far_from_network', 'no_eligible_footpath_nearby', 'no_route'):
+                e.details['straight_line_m'] = round(haversine(origin, destination), 1)
+            raise
+
+    def _route(self, origin, destination, cancel) -> dict:
         g, policy = self.g, self.policy
         start = time.monotonic()
         po, pd = g.proj.xy(*origin), g.proj.xy(*destination)
@@ -216,27 +311,61 @@ class Router:
                 if e.code != 'no_route':
                     raise
                 errors.append(e)
-        if policy.reach_max_m <= 0:            # extended matching turned off
-            raise errors[0]
-        # Extended matching: keep any strict candidates, add the nearest eligible footpath within reach.
-        ext_o = self.extended_candidates('origin', *origin)
-        ext_d = self.extended_candidates('destination', *destination)
-        if not ext_o or not ext_d:
-            which = 'origin' if not ext_o else 'destination'
-            first = next((e for e in errors if e.details.get('which') == which), None)
-            if first is not None and first.code in ('too_far_from_network', 'no_eligible_footpath_nearby'):
-                first.details['max_m'] = float(policy.reach_max_m)
-                first.message = (f'No usable footpath within {policy.reach_max_m:g} m of the {which}.'
-                                 if first.code == 'too_far_from_network' else
-                                 f'Every footpath within {policy.reach_max_m:g} m of the {which} is excluded.')
-                raise first
-            raise errors[0]
+        first_error = self._first(errors)
+        if policy.reach_max_m > 0:
+            # Extended matching: keep any strict candidates, add the nearest eligible footpath within reach.
+            ext_o = self.extended_candidates('origin', *origin)
+            ext_d = self.extended_candidates('destination', *destination)
+            if ext_o and ext_d:
+                try:
+                    return self._search((strict_o or []) + ext_o, (strict_d or []) + ext_d, start, cancel)
+                except RouteError as e:
+                    if e.code != 'no_route':
+                        raise
+                    first_error = e
+            else:
+                which = 'origin' if not ext_o else 'destination'
+                first = next((e for e in errors if e.details.get('which') == which), None)
+                if first is not None and first.code in ('too_far_from_network', 'no_eligible_footpath_nearby'):
+                    first.details['max_m'] = float(policy.reach_max_m)
+                    first.message = (f'No usable footpath within {policy.reach_max_m:g} m of the {which}.'
+                                     if first.code == 'too_far_from_network' else
+                                     f'Every footpath within {policy.reach_max_m:g} m of the {which} is excluded.')
+                    first_error = first
+        if not policy.relaxed_fallback:
+            raise first_error
+        # Last resort: go through footpath the survey excluded, marking every such stretch.
         try:
-            return self._search((strict_o or []) + ext_o, (strict_d or []) + ext_d, start, cancel)
+            rel_o = self._relaxed_candidates('origin', origin)
+            rel_d = self._relaxed_candidates('destination', destination)
         except RouteError:
-            raise                  # an extended match that is still not connected says so: no_route
+            raise first_error from None
+        if not rel_o or not rel_d:
+            raise first_error
+        try:
+            return self._search(rel_o, rel_d, start, cancel, relaxed=True)
+        except RouteError as e:
+            if e.code == 'route_timeout':
+                raise
+            raise first_error from None
 
-    def _search(self, origins: list[Candidate], destinations: list[Candidate], start: float, cancel) -> dict:
+    @staticmethod
+    def _first(errors: list[RouteError]) -> RouteError:
+        return errors[0]
+
+    def _relaxed_candidates(self, which, point) -> list[Candidate]:
+        out = []
+        try:
+            out += self.candidates(which, *point, relaxed=True)
+        except RouteError as e:
+            if e.code == 'outside_coverage':
+                raise
+        if self.policy.reach_max_m > 0:
+            out += self.extended_candidates(which, *point, relaxed=True)
+        return out
+
+    def _search(self, origins: list[Candidate], destinations: list[Candidate], start: float, cancel,
+                relaxed: bool = False) -> dict:
         g, policy = self.g, self.policy
         S, T = -1, -2
         out_links: dict[int, list] = defaultdict(list)   # node -> [(target, cost, step)]
@@ -249,6 +378,8 @@ class Router:
                 el = c.element
                 start_links.append((el.u, w + el.cost_between(policy, c.along, 0), Step(el, c.along, 0), c))
                 start_links.append((el.v, w + el.cost_between(policy, c.along, el.length_m), Step(el, c.along, el.length_m), c))
+                for t, corner in el.attachments:
+                    start_links.append((corner, w + el.cost_between(policy, c.along, t), Step(el, c.along, t), c))
         for c in destinations:
             w = policy.gap_weight * c.gap_m + c.extra_cost
             if c.element is None:
@@ -257,6 +388,8 @@ class Router:
                 el = c.element
                 out_links[el.u].append((T, w + el.cost_between(policy, 0, c.along), Step(el, 0, c.along), c))
                 out_links[el.v].append((T, w + el.cost_between(policy, el.length_m, c.along), Step(el, el.length_m, c.along), c))
+                for t, corner in el.attachments:
+                    out_links[corner].append((T, w + el.cost_between(policy, t, c.along), Step(el, t, c.along), c))
         for co in origins:
             for cd in destinations:
                 if co.element is not None and co.element is cd.element:
@@ -265,6 +398,8 @@ class Router:
                             + el.cost_between(policy, co.along, cd.along))
                     start_links.append((T, cost, Step(el, co.along, cd.along), co, cd))
 
+        adjacency = (g.adj, g.adj_excluded) if relaxed else (g.adj,)
+        costs = g.costs
         best = {S: 0.0}
         prev: dict[int, tuple] = {}
         heap = [(0.0, 0, S)]
@@ -287,14 +422,12 @@ class Router:
                 links = [(link[0], link[1], ('start',) + tuple(link[2:])) for link in start_links]
             else:
                 links = []
-                for idx in g.adj.get(node, ()):
-                    el = g.elements[idx]
-                    nxt = el.v if el.u == node else el.u
-                    if el.kind == 'footpath_side':
-                        step = Step(el, 0.0, el.length_m) if el.u == node else Step(el, el.length_m, 0.0)
-                    else:
-                        step = Step(el, 0.0, el.length_m or 0.0, reverse=el.u != node)
-                    links.append((nxt, el.full_cost(policy), ('edge', step)))
+                for adj in adjacency:
+                    for idx in adj.get(node, ()):
+                        el = g.elements[idx]
+                        forward = el.u == node
+                        nxt = el.v if forward else el.u
+                        links.append((nxt, costs[idx], ('edge', idx, forward)))
                 for target, w, step, c in out_links.get(node, ()):
                     links.append((target, w, ('end', step, c)))
             for nxt, w, how in links:
@@ -326,12 +459,20 @@ class Router:
                     if how[1] is not None:
                         steps.append(how[1])
             elif how[0] == 'edge':
-                steps.append(how[1])
+                steps.append(self._step(g.elements[how[1]], how[2]))
             else:
                 dest_c = how[2]
                 if how[1] is not None:
                     steps.append(how[1])
         return self._response(steps, origin_c, dest_c)
+
+    @staticmethod
+    def _step(el: Element, forward: bool) -> Step:
+        if el.kind in ('footpath_side', 'mapped_path'):
+            return Step(el, 0.0, el.length_m) if forward else Step(el, el.length_m, 0.0)
+        if el.kind == 'footpath_part':
+            return Step(el.parent, el.pa, el.pb) if forward else Step(el.parent, el.pb, el.pa)
+        return Step(el, 0.0, el.length_m or 0.0, reverse=not forward)
 
     def _no_route(self, origins, destinations) -> RouteError:
         def nodes(cs):
@@ -361,8 +502,10 @@ class Router:
         slopes = {k: {axis: dict.fromkeys(SLOPE_CATEGORIES, 0) for axis in axes} for k, axes in SLOPE_SCHEMA.items()}
         seen_obs, flagged, no_slope = set(), 0, 0
         months = []
-        street_m = connector_m = 0.0
+        street_m = connector_m = mapped_m = known_m = 0.0
         crossings = shared = connectors = 0
+        grade_total = _grade_acc()
+        used = {'relaxed': False, 'mapped': False}
         warned = set()
 
         def warn(code, severity, leg, at, observed_on, message, key=None):
@@ -391,6 +534,55 @@ class Router:
                 warn('endpoint_side_ambiguous', 'prominent', legs[-1]['index'], lnglat(c.requested), None,
                      f'The {c.which} is on the street centreline; which side of the street was assumed.')
 
+        def raised_kerb(leg):
+            m = leg.get('mapped') or {}
+            if m.get('kerb') == 'raised':
+                warn('mapped_raised_kerb', 'prominent', leg['index'], leg['at'], None,
+                     f'OpenStreetMap maps a raised kerb at this crossing of {leg["crossed_street"] or "the street"}. '
+                     'Maply has not checked it.')
+
+        def add_mapped(current, el, a, b):
+            lo, hi = sorted((a, b))
+            key = ('mapped', None if el.join else tuple(el.osm_way_ids), tuple(el.excluded))
+            t = el.mapped or {}
+            if current is not None and current['kind'] == 'mapped_path' and (
+                    el.join or current['_join_only'] or current['_key'] == key):
+                if current['_join_only'] and not el.join:
+                    current.update(highway=t.get('highway'), name=t.get('name'), surface=t.get('surface'),
+                                   width=t.get('width'), incline=t.get('incline'), wheelchair=t.get('wheelchair'))
+                    current['_join_only'], current['_key'] = False, key
+            else:
+                current = {'index': len(legs), 'kind': 'mapped_path', 'osm_way_ids': [], 'highway': t.get('highway'),
+                           'name': t.get('name'), 'surface': t.get('surface'), 'width': t.get('width'),
+                           'incline': t.get('incline'), 'wheelchair': t.get('wheelchair'), 'length_m': 0.0,
+                           'evidence': 'mapped', 'known_problems': [], '_grade': _grade_acc(), '_coords': [],
+                           '_key': key, '_join_only': el.join}
+                legs.append(current)
+            used['mapped'] = True
+            length = hi - lo
+            current['length_m'] += length
+            current['osm_way_ids'] = sorted(set(current['osm_way_ids']) | set(el.osm_way_ids))
+            current['known_problems'] = sorted(set(current['known_problems']) | set(el.excluded))
+            _add_grade(current['_grade'], el, lo, hi)
+            _add_grade(grade_total, el, lo, hi)
+            shown = [lnglat(p) for p in substring(el.line, el.cum, a, b)]
+            current['_coords'].extend(shown if not current['_coords'] else shown[1:])
+            route_coords.extend(shown)
+            i = current['index']
+            warn('mapped_path_unsurveyed', 'prominent', i, shown[0], None,
+                 'This path comes from OpenStreetMap. Maply has no survey photos of it, so its surface, width, kerbs '
+                 'and slopes are not checked.', key=('mapped_path_unsurveyed', i))
+            if el.excluded:
+                used['relaxed'] = True
+                warn('route_uses_excluded_footpath', 'prominent', i, shown[0], None, problem_message(el.excluded),
+                     key=('route_uses_excluded_footpath', i))
+            if 'mapped_steps' in el.excluded:
+                warn('mapped_steps', 'prominent', i, shown[0], None, 'OpenStreetMap maps steps here.', key=('mapped_steps', i))
+            if not el.join and el.unit == policy.mapped_unpaved_multiplier:
+                warn('mapped_surface_unpaved', 'info', i, shown[0], None,
+                     'OpenStreetMap maps this path as unpaved or rough.', key=('mapped_surface_unpaved', i))
+            return current, length
+
         add_gap(oc)
         current = None
         for st in steps:
@@ -400,15 +592,23 @@ class Router:
                 if hi - lo < 0.05:
                     continue
                 length = hi - lo
-                key = (el.street_name, el.side, el.designation)
+                key = (el.street_name, el.side, el.designation, tuple(el.excluded))
                 if current is None or current['_key'] != key:
                     current = {'index': len(legs), 'kind': 'footpath_side', 'street_name': el.street_name, 'side': el.side,
                                'facing': el.facing, 'designation': el.designation, 'designation_basis': el.designation_basis,
                                'osm_way_ids': [], 'length_m': 0.0,
                                'evidence_m': dict.fromkeys(evidence, 0.0), 'imagery_age_m': dict.fromkeys(ages, 0.0),
-                               'observations': 0, 'flagged_uncertain': 0, '_months': [], '_coords': [], '_key': key}
+                               'observations': 0, 'flagged_uncertain': 0, 'known_problems': list(el.excluded),
+                               '_months': [], '_coords': [], '_key': key, '_grade': _grade_acc()}
                     legs.append(current)
                 current['length_m'] += length
+                _add_grade(current['_grade'], el, lo, hi)
+                _add_grade(grade_total, el, lo, hi)
+                if el.excluded:
+                    used['relaxed'] = True
+                    known_m += length
+                    warn('route_uses_excluded_footpath', 'prominent', current['index'], None, None,
+                         problem_message(el.excluded), key=('route_uses_excluded_footpath', current['index']))
                 current['osm_way_ids'] = sorted(set(current['osm_way_ids']) | set(el.osm_way_ids))
                 if current['designation_basis'] != el.designation_basis:
                     current['designation_basis'] = 'several'
@@ -419,8 +619,9 @@ class Router:
                     if overlap > 0:
                         current['evidence_m'][iv.evidence + '_m'] += overlap
                         evidence[iv.evidence + '_m'] += overlap
-                        current['imagery_age_m'][iv.age + '_m'] += overlap
-                        ages[iv.age + '_m'] += overlap
+                        age = iv.age(g.stale_before)
+                        current['imagery_age_m'][age + '_m'] += overlap
+                        ages[age + '_m'] += overlap
                 for ro in el.observations:
                     if lo - 1e-6 <= ro.along <= hi + 1e-6 and ro.row.id not in seen_obs:
                         seen_obs.add(ro.row.id)
@@ -453,15 +654,41 @@ class Router:
                 at = lnglat(g.node_xy[el.node_id])
                 legs.append({'index': len(legs), 'kind': el.kind, 'crossed_street': el.street_name, 'at': at,
                              'length_m': None, 'evidence': 'unverified', 'nearby_observations': dict(el.nearby),
-                             'geometry': {'type': 'Point', 'coordinates': at}})
+                             'mapped': el.mapped, 'geometry': {'type': 'Point', 'coordinates': at}})
                 if el.kind == 'crossing':
                     crossings += 1
-                    warn('crossing_unverified', 'prominent', legs[-1]['index'], at, None,
-                         f'Crossing {el.street_name or "an unnamed street"}: the crossing point, kerb ramps and kerb heights are not known.')
+                    warn('crossing_unverified', 'prominent', legs[-1]['index'], at, None, crossing_message(el.street_name, el.mapped))
                 else:
                     shared += 1
                     warn('shared_surface_transition_unverified', 'prominent', legs[-1]['index'], at, None,
                          f'Moving across {el.street_name or "a designated street"}: the surface and kerbs here are not known.')
+                raised_kerb(legs[-1])
+                if el.excluded:
+                    used['relaxed'] = True
+                    warn('route_uses_excluded_footpath', 'prominent', legs[-1]['index'], at, None, problem_message(el.excluded))
+            elif el.kind == 'mapped_path':
+                forward = st.a <= st.b
+                lo, hi = sorted((st.a, st.b))
+                cuts = sorted((x for x in el.path_crossings if lo - 1e-9 <= x[0] <= hi + 1e-9),
+                              key=lambda x: x[0], reverse=not forward)
+                pos = st.a
+                for cut in cuts + [None]:
+                    end = st.b if cut is None else cut[0]
+                    current, length = add_mapped(current, el, pos, end)
+                    mapped_m += length
+                    if el.excluded:
+                        known_m += length
+                    if cut is not None:
+                        current = None
+                        crossings += 1
+                        at = lnglat(cut[2])
+                        legs.append({'index': len(legs), 'kind': 'crossing', 'crossed_street': cut[1], 'at': at,
+                                     'length_m': None, 'evidence': 'unverified',
+                                     'nearby_observations': dict.fromkeys(KERB_KEYS, 0), 'mapped': cut[3],
+                                     'geometry': {'type': 'Point', 'coordinates': at}})
+                        warn('crossing_unverified', 'prominent', legs[-1]['index'], at, None, crossing_message(cut[1], cut[3]))
+                        raised_kerb(legs[-1])
+                        pos = cut[0]
             else:  # connector
                 current = None
                 coords = el.line if not st.reverse else el.line[::-1]
@@ -476,7 +703,25 @@ class Router:
         add_gap(dc)
 
         for leg in legs:
-            if leg['kind'] != 'footpath_side':
+            if leg['kind'] not in ('footpath_side', 'mapped_path'):
+                continue
+            acc = leg.pop('_grade')
+            leg['grade'] = _grade_out(acc) if g.elevation_available else None
+            if leg['grade']:
+                start_at = leg['_coords'][0] if leg['_coords'] else None
+                what = 'path' if leg['kind'] == 'mapped_path' else 'footpath'
+                if acc['steep_m'] >= 5:
+                    warn('steep_grade_mapped', 'prominent', leg['index'], start_at, None,
+                         f'About {acc["steep_m"]:.0f} m of this {what} is steeper than 1:12 (8.3 %) on the NSW 5 m '
+                         f'elevation model, up to about {acc["max_pct"]:.0f} %. Approximate, not measured on site.')
+                elif acc['moderate_m'] >= 10:
+                    warn('moderate_grade_mapped', 'info', leg['index'], start_at, None,
+                         f'About {acc["moderate_m"]:.0f} m of this {what} has a moderate grade (5 to 8.3 %) on the '
+                         'NSW 5 m elevation model. Approximate.')
+            if leg['kind'] == 'mapped_path':
+                leg['geometry'] = {'type': 'LineString', 'coordinates': leg.pop('_coords')}
+                leg.pop('_key'), leg.pop('_join_only')
+                leg['length_m'] = _r(leg['length_m'])
                 continue
             ms = leg.pop('_months')
             leg['imagery_months'] = {'from': min(ms).strftime('%Y-%m'), 'to': max(ms).strftime('%Y-%m')} if ms else None
@@ -504,11 +749,21 @@ class Router:
             limits.append('endpoint_extended_match')
         if not g.designator.available:
             limits.append('designation_unavailable')
+        mapped_end = any(c.element is not None and c.element.kind == 'mapped_path' for c in (oc, dc))
+        if used['mapped'] or mapped_end:
+            limits.append('osm_paths_mapped_not_surveyed')
+        if g.elevation_available:
+            limits.append('grade_from_elevation_model')
+        if used['relaxed']:
+            limits.append('through_known_problems')
+        tier = ('through_known_problems' if used['relaxed'] else 'mapped_paths' if used['mapped'] or mapped_end
+                else 'surveyed_extended' if oc.extended or dc.extended else 'surveyed')
         s = g.snapshot
         return {
             'api_version': API_VERSION,
             'status': 'unverified_preview',
             'navigation_allowed': False,
+            'plan_tier': tier,
             'release': s.release.public(),
             'graph_version': g.version,
             'policy_version': policy.version,
@@ -519,7 +774,10 @@ class Router:
                                     'matching': 'extended' if c.extended else 'nearest_side',
                                     'crossed_streets': list(c.crossed_streets)} for c in (oc, dc)},
             'summary': {
-                'route_m': _r(street_m + connector_m), 'street_m': _r(street_m), 'connector_m': _r(connector_m),
+                'route_m': _r(street_m + connector_m + mapped_m), 'street_m': _r(street_m), 'connector_m': _r(connector_m),
+                'mapped_path_m': _r(mapped_m), 'known_problem_m': _r(known_m),
+                'grade_m': {k: _r(grade_total[k]) for k in GRADE_KEYS} if g.elevation_available else None,
+                'grade_source': {'name': grade_model.SOURCE, 'approximate': True} if g.elevation_available else None,
                 'endpoint_gap_m': _r(oc.gap_m + dc.gap_m),
                 'evidence_m': {k: _r(v) for k, v in evidence.items()},
                 'designation_m': {k: _r(v) for k, v in designation.items()},
@@ -550,7 +808,13 @@ def coverage(graph: Graph) -> dict:
         geometry = s.coverage[0][1]
     else:
         geometry = {'type': 'MultiPolygon', 'coordinates': [p for _, g in s.coverage for p in g['coordinates']]}
-    limits = [k for k in LIMITS if k != 'designation_unavailable' or not graph.designator.available]
+    skip = {'through_known_problems'}                      # route-specific, never a standing limit
+    if graph.designator.available:
+        skip.add('designation_unavailable')
+    skip.add('no_footway_network' if graph.osm_available else 'osm_paths_mapped_not_surveyed')
+    if not graph.elevation_available:
+        skip.add('grade_from_elevation_model')
+    limits = [k for k in LIMITS if k not in skip]
     if any(o.source == 'community' for o in obs):
         limits.remove('no_community_observations')
     return {

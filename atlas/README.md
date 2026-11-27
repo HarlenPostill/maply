@@ -83,7 +83,7 @@ Run from this folder. `ATLAS_DATABASE_URL` comes from the environment or
 uv sync
 uv run python -m atlas publish --dry-run  # extract from the local tagger and print counts
 uv run python -m atlas migrate            # apply new migrations
-uv run python -m atlas publish            # replace the survey layer (no-op if unchanged)
+uv run python -m atlas publish            # replace the survey layer (no-op if unchanged), then write the routing artifact
 uv run python -m atlas verify             # compare production with a fresh tagger extract
 uv run python -m atlas status             # summary of the production database
 ```
@@ -98,6 +98,8 @@ routing graph and derived views are rebuilt in the same transaction.
 
 1. Make and capture a new job in the tagger as usual.
 2. `uv run python -m atlas publish`, then `uv run python -m atlas verify`.
+3. `uv run python -m atlas elevation` (samples only new or changed lines), then `api/provision.sh` to
+   deploy the new routing artifact. `uv run python -m atlas osm` refreshes OpenStreetMap paths when wanted.
 
 Segments from all tagger jobs are published. If two jobs plan the identical
 geometry, the segment is kept once.
@@ -190,8 +192,9 @@ stdin, adds a domain, uploads only what `api/stage.sh` stages, waits for readine
 .secrets/atlas_api_password --check-only`.
 
 On the free plan the service sleeps after 10 idle minutes (`sleepApplication` in
-`api/railway.toml`). The first request after that wakes the database and reads a full snapshot,
-which can take 30–90 s. Limits and safeguards are in [ROUTING_API.md](ROUTING_API.md#public-deployment-atlasapi).
+`api/railway.toml`). It serves from the routing artifact baked into its image, so the first request after
+that only waits for the container to start and about 2.5 s of graph building. The database is not
+woken. Without the artifact it reads the database, which can take 30–90 s. Limits and safeguards are in [ROUTING_API.md](ROUTING_API.md#public-deployment-atlasapi).
 
 ## Known limits
 

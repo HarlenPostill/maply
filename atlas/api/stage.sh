@@ -7,8 +7,9 @@
 #   railway up "$DIR" --path-as-root --no-gitignore --service atlas-api --ci
 #
 # Only these are staged: the API Dockerfile, railway.toml, pyproject.toml, uv.lock, the Python
-# sources under src/atlas, the derived designations file and a NOTICE. Never .env, secrets,
-# tests, migrations, docs, caches, the virtualenv, or tagger data. The result is checked.
+# sources under src/atlas, the routing artifact, the derived designations file, the optional OSM
+# pedestrian and elevation files, and a NOTICE. Never .env, secrets, tests, migrations, docs,
+# caches, the virtualenv, or tagger data. The result is checked.
 set -euo pipefail
 # Provisioning creates secrets with umask 077. This stage contains only public runtime
 # files; its directories must be traversable by the image's non-root user.
@@ -25,16 +26,27 @@ case "$dest" in "$atlas"|"$atlas"/*) echo "stage: stage outside the repository" 
 
 designations="$atlas/var/osm_way_designations.json"
 [ -s "$designations" ] || { echo "stage: run 'uv run python -m atlas designations' first" >&2; exit 1; }
+snapshot="$atlas/var/route_snapshot.json.gz"
+[ -s "$snapshot" ] || { echo "stage: run 'uv run python -m atlas snapshot' (or publish) first" >&2; exit 1; }
 
 install -m 644 "$atlas/api/Dockerfile" "$atlas/api/railway.toml" "$atlas/pyproject.toml" "$atlas/uv.lock" "$dest/"
 (cd "$atlas" && find src/atlas -type f -name '*.py' -not -path '*/__pycache__/*' -print0) |
   while IFS= read -r -d '' f; do mkdir -p "$dest/$(dirname "$f")"; install -m 644 "$atlas/$f" "$dest/$f"; done
 mkdir -p "$dest/var"
 install -m 644 "$designations" "$dest/var/osm_way_designations.json"
+install -m 644 "$snapshot" "$dest/var/route_snapshot.json.gz"
+for optional in osm_pedestrian.json elevation_samples.json; do
+  if [ -s "$atlas/var/$optional" ]; then install -m 644 "$atlas/var/$optional" "$dest/var/$optional"; fi
+done
 cat > "$dest/NOTICE" <<'NOTICE'
-var/osm_way_designations.json is derived from OpenStreetMap data.
+var/osm_way_designations.json and var/osm_pedestrian.json are derived from OpenStreetMap data.
 © OpenStreetMap contributors. Available under the Open Database License (ODbL) 1.0:
 https://www.openstreetmap.org/copyright
+
+var/elevation_samples.json holds heights sampled from the NSW 5 m elevation service
+(NSW_5M_Elevation). © State of New South Wales (Spatial Services, Department of Customer Service).
+
+var/route_snapshot.json.gz is one release of the Maply atlas: street facts only, no photos.
 NOTICE
 
 # Check the result: only allowlisted paths, nothing secret-looking, and a designations
@@ -43,7 +55,7 @@ python3 -I - "$dest" <<'PY'
 import json, re, sys
 from pathlib import Path
 root = Path(sys.argv[1])
-allowed = re.compile(r'^(Dockerfile|railway\.toml|pyproject\.toml|uv\.lock|NOTICE|var/osm_way_designations\.json|src/atlas/([a-z_]+/)*[a-z_]+\.py)$')
+allowed = re.compile(r'^(Dockerfile|railway\.toml|pyproject\.toml|uv\.lock|NOTICE|var/(osm_way_designations|osm_pedestrian|elevation_samples)\.json|var/route_snapshot\.json\.gz|src/atlas/([a-z_]+/)*[a-z_]+\.py)$')
 bad = re.compile(r'(^|/)\.|\.env|secret|passw|\.pem$|\.key$|token|credential', re.I)
 files = sorted(p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file() or p.is_symlink())
 problems = [f for f in files if not allowed.match(f) or bad.search(f) or (root / f).is_symlink()]
@@ -59,6 +71,18 @@ if set(doc) - {'format', 'attribution', 'source_file', 'source_sha256', 'generat
     problems.append('designations has unexpected metadata')
 if not doc.get('ways') or any(set(w) != {'way_id', 'name', 'highway', 'coords'} for w in doc['ways']):
     problems.append('designations has unexpected way fields')
+import gzip
+snap = json.loads(gzip.open(root / 'var/route_snapshot.json.gz').read())
+if snap.get('format') != 'maply-route-snapshot/1' or set(snap) != {'format', 'content_sha256', 'release', 'loaded_at',
+                                                                   'coverage', 'segments', 'edges', 'nodes', 'observations'}:
+    problems.append('routing artifact format')
+if (root / 'var/osm_pedestrian.json').exists():
+    osm = json.loads((root / 'var/osm_pedestrian.json').read_text())
+    if osm.get('format') != 'maply-osm-pedestrian/1' or 'OpenStreetMap' not in str(osm.get('attribution')):
+        problems.append('OSM pedestrian format or attribution')
+if (root / 'var/elevation_samples.json').exists():
+    if json.loads((root / 'var/elevation_samples.json').read_text()).get('format') != 'maply-elevation-samples/1':
+        problems.append('elevation format')
 if problems:
     sys.exit('stage: refusing: ' + ', '.join(problems))
 total = sum((root / f).stat().st_size for f in files)
