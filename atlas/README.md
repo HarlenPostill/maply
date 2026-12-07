@@ -99,7 +99,8 @@ routing graph and derived views are rebuilt in the same transaction.
 1. Make and capture a new job in the tagger as usual.
 2. `uv run python -m atlas publish`, then `uv run python -m atlas verify`.
 3. `uv run python -m atlas elevation` (samples only new or changed lines), then `api/provision.sh` to
-   deploy the new routing artifact. `uv run python -m atlas osm` refreshes OpenStreetMap paths when wanted.
+   deploy the new routing artifact. `uv run python -m atlas osm` refreshes OpenStreetMap paths when wanted, and
+   `uv run python -m atlas sources` refreshes the TfNSW signal and City of Sydney stairs and lifts registers.
 
 Segments from all tagger jobs are published. If two jobs plan the identical
 geometry, the segment is kept once.

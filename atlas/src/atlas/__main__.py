@@ -1,9 +1,10 @@
-"""uv run python -m atlas {migrate,publish,verify,status,serve,designations,snapshot,osm,elevation}
+"""uv run python -m atlas {migrate,publish,verify,status,serve,designations,snapshot,osm,sources,elevation}
 
 migrate       Apply pending schema migrations to ATLAS_DATABASE_URL.
 publish       Extract the tagger dataset (read-only) and replace the survey layer, then write the routing artifact.
 snapshot      Write the routing artifact (var/route_snapshot.json.gz) from the atlas, read-only.
-osm           Fetch OpenStreetMap paths, crossings and kerbs for the survey area into var/osm_pedestrian.json.
+osm           Fetch OpenStreetMap paths, crossings, kerbs and lifts for the survey area into var/osm_pedestrian.json.
+sources       Fetch TfNSW traffic signals and City of Sydney stairs and lifts into var/authority_sources.json.
 elevation     Sample NSW 5 m elevation along every street and mapped path into var/elevation_samples.json.
 verify        Compare the production database with a fresh tagger extract.
 status        Print the production database summary.
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import psycopg
 
-from atlas.config import (COVERAGE_FILE, DESIGNATIONS_FILE, ELEVATION_FILE, OSM_FILE, SNAPSHOT_FILE, STREET_FILE,
+from atlas.config import (AUTHORITY_FILE, COVERAGE_FILE, DESIGNATIONS_FILE, ELEVATION_FILE, OSM_FILE, SNAPSHOT_FILE, STREET_FILE,
                           source_url, target_url)
 from atlas.extract import extract
 from atlas.migrate import migrate
@@ -69,10 +70,13 @@ def main(argv=None) -> int:
                    help='serve from the routing artifact instead of the database (default path: var/route_snapshot.json.gz)')
     p.add_argument('--osm', type=Path, default=OSM_FILE)
     p.add_argument('--elevation', type=Path, default=ELEVATION_FILE)
+    p.add_argument('--authority', type=Path, default=AUTHORITY_FILE)
     p = sub.add_parser('snapshot')
     p.add_argument('--output', type=Path, default=SNAPSHOT_FILE)
     p = sub.add_parser('osm')
     p.add_argument('--output', type=Path, default=OSM_FILE)
+    p = sub.add_parser('sources')
+    p.add_argument('--output', type=Path, default=AUTHORITY_FILE)
     p = sub.add_parser('elevation')
     p.add_argument('--snapshot', type=Path, default=SNAPSHOT_FILE)
     p.add_argument('--osm', type=Path, default=OSM_FILE)
@@ -90,11 +94,15 @@ def main(argv=None) -> int:
         from atlas.routing.designation import build
         print(json.dumps(build(args.street_file, args.output), indent=2))
         return 0
-    if args.command in ('osm', 'elevation', 'snapshot'):
+    if args.command in ('osm', 'sources', 'elevation', 'snapshot'):
         import logging
         logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
     if args.command == 'osm':
         from atlas.routing.osm import build
+        print(json.dumps(build(COVERAGE_FILE, args.output), indent=2))
+        return 0
+    if args.command == 'sources':
+        from atlas.routing.authority import build
         print(json.dumps(build(COVERAGE_FILE, args.output), indent=2))
         return 0
     if args.command == 'elevation':
@@ -118,9 +126,11 @@ def main(argv=None) -> int:
             print(f'No designations file at {args.designations}: no street gets the pedestrian/shared allowance. '
                   'Run `python -m atlas designations` to create it.', file=sys.stderr)
         if args.snapshot:
-            service = file_service(args.snapshot, args.designations, osm_path=args.osm, elevation_path=args.elevation)
+            service = file_service(args.snapshot, args.designations, osm_path=args.osm, elevation_path=args.elevation,
+                                   authority_path=args.authority)
         else:
-            service = database_service(target_url(), args.designations, osm_path=args.osm, elevation_path=args.elevation)
+            service = database_service(target_url(), args.designations, osm_path=args.osm, elevation_path=args.elevation,
+                                       authority_path=args.authority)
         serve(service, args.host, args.port, args.refresh_s)
         return 0
 

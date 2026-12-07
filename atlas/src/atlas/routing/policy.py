@@ -85,6 +85,8 @@ class Policy:
                 'imagery_age': 'reported_separately',
                 'crossings_and_connectors': 'always_unverified',
                 'designated_pedestrian_or_shared_street': 'missing_footpath_allowed_when_per_way_designation_covers_piece',
+                'government_registers': 'fill facts the survey lacks, never override it: TfNSW pedestrian signals set a '
+                                        'crossing\'s signals fact; council stairs and lifts only warn',
             },
             'pending_decisions': [],
             'parameters': {k: v for k, v in asdict(self).items() if k != 'version'},
@@ -118,6 +120,9 @@ LIMITS: dict[str, str] = {
                                   'stretches of about 30 m, and miss short ramps, kerbs and cross slopes.',
     'through_known_problems': 'No route avoids footpath that survey photos showed as a problem, so this preview goes '
                               'through it. Those parts are marked and are likely impassable until checked.',
+    'government_registers': 'Some crossing and stair facts come from Transport for NSW and City of Sydney asset '
+                            'registers. They are not checked by Maply and can be out of date; register locations '
+                            'are approximate.',
     'endpoint_extended_match': 'An endpoint had no usable footpath beside it, so the nearest eligible footpath was '
                                'used. The way to it may be long or cross streets, and is not assessed.',
 }

@@ -93,6 +93,9 @@
         "no_data_m": 900.0
       }
     },
+    "authority_sources": {
+      "available": false
+    },
     "connectors": 0,
     "connector_m": 0,
     "eligible_components": 3,
@@ -135,7 +138,8 @@
       "osm_contradicts_absent_footpath": "eligible at x3 cost with a prominent warning",
       "imagery_age": "reported_separately",
       "crossings_and_connectors": "always_unverified",
-      "designated_pedestrian_or_shared_street": "missing_footpath_allowed_when_per_way_designation_covers_piece"
+      "designated_pedestrian_or_shared_street": "missing_footpath_allowed_when_per_way_designation_covers_piece",
+      "government_registers": "fill facts the survey lacks, never override it: TfNSW pedestrian signals set a crossing's signals fact; council stairs and lifts only warn"
     },
     "pending_decisions": [],
     "parameters": {

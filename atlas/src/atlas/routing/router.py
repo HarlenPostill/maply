@@ -84,13 +84,36 @@ def crossing_message(street: str | None, mapped: dict | None) -> str:
     name = street or 'an unnamed street'
     if not mapped:
         return f'Crossing {name}: the crossing point, kerb ramps and kerb heights are not known.'
+    tfnsw_signal = mapped.get('signals_source') == 'transport_for_nsw'
+    junction = (mapped.get('intersection_signals') or {}).get('source') == 'transport_for_nsw'
+    if mapped.get('source') != 'openstreetmap':
+        # Only government registers know this crossing.
+        if tfnsw_signal:
+            return (f'Crossing {name}: Transport for NSW lists pedestrian signals here. Not checked by Maply; '
+                    'kerb ramps and kerb heights are not known.')
+        if junction:
+            return (f'Crossing {name}: Transport for NSW lists traffic signals at this intersection, but not which '
+                    'crossings have pedestrian signals. Kerb ramps and kerb heights are not known.')
+        return f'Crossing {name}: the crossing point, kerb ramps and kerb heights are not known.'
     kind = {'traffic_signals': 'a signalised crossing', 'marked': 'a marked crossing', 'zebra': 'a zebra crossing',
             'uncontrolled': 'a marked crossing', 'unmarked': 'an unmarked crossing'}.get(mapped.get('crossing'), 'a crossing')
     if mapped.get('signals') is True and kind == 'a crossing':
         kind = 'a signalised crossing'
     kerb = f' with {mapped["kerb"]} kerbs' if mapped.get('kerb') else ''
-    return (f'Crossing {name}: mapped in OpenStreetMap as {kind}{kerb}. Not checked by Maply; '
+    also = ''
+    if tfnsw_signal:
+        also = ' Transport for NSW lists pedestrian signals here.'
+    elif junction and mapped.get('signals') is not True:
+        also = ' Transport for NSW lists traffic signals at this intersection.'
+    return (f'Crossing {name}: mapped in OpenStreetMap as {kind}{kerb}.{also} Not checked by Maply; '
             'kerb ramps and kerb heights are not known.')
+
+
+def note_warnings(warn, el, lo: float, hi: float, leg: int):
+    """Stairs and lifts that government registers record near the traversed stretch [lo, hi]."""
+    for n in el.notes:
+        if lo - n.reach <= n.along <= hi + n.reach:
+            warn(n.code, n.severity, leg, n.at, None, n.message, key=(n.code, n.ref))
 
 
 def _grade_acc() -> dict:
@@ -578,6 +601,8 @@ class Router:
             current['_coords'].extend(shown if not current['_coords'] else shown[1:])
             route_coords.extend(shown)
             i = current['index']
+            if el.notes:
+                note_warnings(warn, el, lo, hi, i)
             warn('mapped_path_unsurveyed', 'prominent', i, shown[0], None,
                  'This path comes from OpenStreetMap. Maply has no survey photos of it, so its surface, width, kerbs '
                  'and slopes are not checked.', key=('mapped_path_unsurveyed', i))
@@ -587,6 +612,10 @@ class Router:
                      key=('route_uses_excluded_footpath', i))
             if 'mapped_steps' in el.excluded:
                 warn('mapped_steps', 'prominent', i, shown[0], None, 'OpenStreetMap maps steps here.', key=('mapped_steps', i))
+            if not el.join and (t.get('highway') == 'corridor' or t.get('indoor') not in (None, 'no')):
+                warn('mapped_indoor', 'prominent', i, shown[0], None,
+                     'This part goes indoors (mapped in OpenStreetMap), for example through an arcade or station. '
+                     'It may be closed outside opening hours.', key=('mapped_indoor', i))
             if not el.join and el.unit == policy.mapped_unpaved_multiplier:
                 warn('mapped_surface_unpaved', 'info', i, shown[0], None,
                      'OpenStreetMap maps this path as unpaved or rough.', key=('mapped_surface_unpaved', i))
@@ -648,6 +677,8 @@ class Router:
                                         slopes[kind][axis][cat] += n
                         else:
                             no_slope += 1
+                if el.notes:
+                    note_warnings(warn, el, lo, hi, current['index'])
                 for ro, finding in el.findings:
                     if lo - 1e-6 <= ro.along <= hi + 1e-6:
                         warn(finding.code, finding.severity, current['index'], [round(ro.row.lng, 7), round(ro.row.lat, 7)],
@@ -763,6 +794,8 @@ class Router:
             limits.append('osm_paths_mapped_not_surveyed')
         if g.elevation_available:
             limits.append('grade_from_elevation_model')
+        if g.authority_available:
+            limits.append('government_registers')
         if used['relaxed']:
             limits.append('through_known_problems')
         tier = ('through_known_problems' if used['relaxed'] else 'mapped_paths' if used['mapped'] or mapped_end
@@ -823,6 +856,8 @@ def coverage(graph: Graph) -> dict:
     skip.add('no_footway_network' if graph.osm_available else 'osm_paths_mapped_not_surveyed')
     if not graph.elevation_available:
         skip.add('grade_from_elevation_model')
+    if not graph.authority_available:
+        skip.add('government_registers')
     limits = [k for k in LIMITS if k not in skip]
     if any(o.source == 'community' for o in obs):
         limits.remove('no_community_observations')
