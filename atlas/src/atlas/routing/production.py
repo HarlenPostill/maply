@@ -11,6 +11,7 @@ Configuration comes from the process environment only. It never reads `atlas/.en
 | `ATLAS_API_DATABASE_URL` | required without the artifact | A read-only login (see `api/provision.sh`). |
 | `ATLAS_OSM_FILE` | `/app/var/osm_pedestrian.json` | Optional OpenStreetMap paths, crossings and kerbs. |
 | `ATLAS_ELEVATION_FILE` | `/app/var/elevation_samples.json` | Optional elevation samples for grades. |
+| `ATLAS_PREBUILT_GRAPH_FILE` | `/app/var/route_graph.pickle.gz` | Graph baked at image build; used only if it matches the files above. |
 | `PORT` | required | Set by Railway. |
 | `ATLAS_API_HOST` | `0.0.0.0` | |
 | `ATLAS_DESIGNATIONS_FILE` | `/app/var/osm_way_designations.json` | Must exist. |
@@ -50,6 +51,7 @@ DEFAULT_DESIGNATIONS = '/app/var/osm_way_designations.json'
 DEFAULT_SNAPSHOT = '/app/var/route_snapshot.json.gz'
 DEFAULT_OSM = '/app/var/osm_pedestrian.json'
 DEFAULT_ELEVATION = '/app/var/elevation_samples.json'
+DEFAULT_PREBUILT = '/app/var/route_graph.pickle.gz'
 # Logins the public service must never use: the database owner and the tagger's roles.
 FORBIDDEN_USERS = frozenset({'atlas', 'postgres', 'maply', 'tagger'})
 PRIVILEGED_BUILTINS = ('pg_write_all_data', 'pg_read_server_files', 'pg_write_server_files',
@@ -74,6 +76,7 @@ class Config:
     snapshot_file: Path | None = None     # set when the artifact exists: serve from it, no database
     osm_file: Path | None = None
     elevation_file: Path | None = None
+    prebuilt_file: Path | None = None
 
 
 def _int(env: dict, name: str, default: int | None, lo: int, hi: int) -> int:
@@ -118,6 +121,7 @@ def load_config(env: dict | None = None) -> Config:
         snapshot_file=snapshot,
         osm_file=Path(env.get('ATLAS_OSM_FILE', '').strip() or DEFAULT_OSM),
         elevation_file=Path(env.get('ATLAS_ELEVATION_FILE', '').strip() or DEFAULT_ELEVATION),
+        prebuilt_file=Path(env.get('ATLAS_PREBUILT_GRAPH_FILE', '').strip() or DEFAULT_PREBUILT),
     )
 
 
@@ -221,7 +225,8 @@ def role_url(owner_url: str, role: str, password: str) -> str:
 def production_service(cfg: Config) -> Service:
     if cfg.snapshot_file is not None:
         # The routing artifact baked into the image: start in seconds, and never wake the database.
-        return file_service(cfg.snapshot_file, cfg.designations, osm_path=cfg.osm_file, elevation_path=cfg.elevation_file)
+        return file_service(cfg.snapshot_file, cfg.designations, osm_path=cfg.osm_file, elevation_path=cfg.elevation_file,
+                            prebuilt_path=cfg.prebuilt_file)
     osm = JsonFile(cfg.osm_file, osm_model.load, osm_model)
     elevation = JsonFile(cfg.elevation_file, grade_model.load, grade_model)
     url = cfg.database_url

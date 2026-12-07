@@ -59,8 +59,9 @@ class Service:
     def __init__(self, load: Callable[[], Snapshot], designations: dict | None | Callable[[], dict | None] = None,
                  policy: Policy = DEFAULT_POLICY, today: Callable[[], date] = date.today,
                  marker: Callable[[], tuple] | None = None, osm=None, elevation=None, source: str = 'database',
-                 started_at: float | None = None):
+                 started_at: float | None = None, prebuilt: Callable[[], Graph | None] | None = None):
         self._load, self._marker = load, marker
+        self._prebuilt = prebuilt
         self._designations = _source(designations)
         self._osm, self._elevation = _source(osm), _source(elevation)
         self._osm_input, self._elevation_input = osm, elevation
@@ -83,7 +84,18 @@ class Service:
                 'loaded_at': graph.snapshot.loaded_at.isoformat().replace('+00:00', 'Z') if graph else None}
 
     def refresh(self) -> None:
-        """Full reload of the atlas snapshot, then a graph build."""
+        """Full reload of the atlas snapshot, then a graph build. The first load uses a prebuilt graph
+        when one matches the current inputs exactly."""
+        if self.state.graph is None and self._prebuilt is not None:
+            prebuilt, self._prebuilt = self._prebuilt(), None
+            if prebuilt is not None:
+                if prebuilt.as_of != self.today():
+                    prebuilt = prebuilt.at(self.today())
+                with self._lock:
+                    self.state = State(prebuilt)
+                    self.ready_after_s = time.time() - self.started_at
+                log.info('graph ready (prebuilt): release %s, %s', prebuilt.snapshot.release.id, prebuilt.version)
+                return
         try:
             snapshot = self._load()
         except SnapshotError as exc:
@@ -191,10 +203,21 @@ def database_service(url: str, designations_path: Path | None, policy: Policy = 
 
 
 def file_service(snapshot_path: Path, designations_path: Path | None, policy: Policy = DEFAULT_POLICY,
-                 osm_path: Path | None = None, elevation_path: Path | None = None) -> Service:
-    """Serves from a routing artifact. No database is ever contacted; a replaced file is reloaded."""
+                 osm_path: Path | None = None, elevation_path: Path | None = None,
+                 prebuilt_path: Path | None = None) -> Service:
+    """Serves from a routing artifact. No database is ever contacted; a replaced file is reloaded.
+
+    `prebuilt_path` is a graph baked from these same files (`atlas.routing.prebuilt`); it is used for
+    the first load only when it matches them exactly."""
+    designations = designation.FileSource(designations_path)
+    osm = JsonFile(osm_path, osm_model.load, osm_model)
+    elevation = JsonFile(elevation_path, grade_model.load, grade_model)
+
     def marker():
         return artifact.file_marker(snapshot_path)
-    return Service(lambda: artifact.read(snapshot_path), designation.FileSource(designations_path).current, policy,
-                   marker=marker, osm=JsonFile(osm_path, osm_model.load, osm_model),
-                   elevation=JsonFile(elevation_path, grade_model.load, grade_model), source='file')
+
+    def prebuilt():
+        from atlas.routing import prebuilt as baked
+        return baked.load(prebuilt_path, snapshot_path, designations.current(), osm.current(), elevation.current(), policy)
+    return Service(lambda: artifact.read(snapshot_path), designations.current, policy, marker=marker, osm=osm,
+                   elevation=elevation, source='file', prebuilt=prebuilt if prebuilt_path else None)

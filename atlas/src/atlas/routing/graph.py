@@ -354,6 +354,9 @@ class Graph:
             target[el.u].append(el.index)
             target[el.v].append(el.index)
         self.costs = [el.full_cost(self.policy) for el in self.elements]
+        # Search-ready neighbour lists: node -> ((next node, cost, element index, forward), ...).
+        self.links = self._links(self.adj)
+        self.links_excluded = self._links(self.adj_excluded)
         # Build-only indexes: the per-way designation grids and the kerb observation index.
         self.designator.release()
         self.observation_index = None
@@ -370,6 +373,17 @@ class Graph:
         other.version = effective_version(self.snapshot, self.designator.digest, self.policy, as_of,
                                           self.osm_digest, self.elevation_digest)
         return other
+
+    def _links(self, adj: dict[int, list[int]]) -> dict[int, tuple]:
+        out = {}
+        for node, idxs in adj.items():
+            row = []
+            for idx in idxs:
+                el = self.elements[idx]
+                forward = el.u == node
+                row.append((el.v if forward else el.u, self.costs[idx], idx, forward))
+            out[node] = tuple(row)
+        return out
 
     def new_corner(self, xy: XY, node_id: int | None = None) -> int:
         self.corners.append(Corner(node_id, -1, xy))

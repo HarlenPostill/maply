@@ -398,8 +398,14 @@ class Router:
                             + el.cost_between(policy, co.along, cd.along))
                     start_links.append((T, cost, Step(el, co.along, cd.along), co, cd))
 
-        adjacency = (g.adj, g.adj_excluded) if relaxed else (g.adj,)
-        costs = g.costs
+        # Stop at once when no origin can reach any destination: only a direct link on one element would.
+        comp = g.component_all if relaxed else g.component_eligible
+        if not any(link[0] == T for link in start_links):
+            reach = {comp[link[0]] for link in start_links}
+            if not any(comp[node] in reach for node in out_links):
+                raise self._no_route(origins, destinations)
+
+        adjacency = (g.links, g.links_excluded) if relaxed else (g.links,)
         best = {S: 0.0}
         prev: dict[int, tuple] = {}
         heap = [(0.0, 0, S)]
@@ -421,15 +427,18 @@ class Router:
             if node == S:
                 links = [(link[0], link[1], ('start',) + tuple(link[2:])) for link in start_links]
             else:
-                links = []
                 for adj in adjacency:
-                    for idx in adj.get(node, ()):
-                        el = g.elements[idx]
-                        forward = el.u == node
-                        nxt = el.v if forward else el.u
-                        links.append((nxt, costs[idx], ('edge', idx, forward)))
-                for target, w, step, c in out_links.get(node, ()):
-                    links.append((target, w, ('end', step, c)))
+                    for nxt, w, idx, forward in adj.get(node, ()):
+                        nc = cost + w
+                        if nc < best.get(nxt, math.inf) - 1e-9:
+                            best[nxt] = nc
+                            prev[nxt] = (node, ('edge', idx, forward))
+                            heapq.heappush(heap, (nc, counter, nxt))
+                            counter += 1
+                ends = out_links.get(node)
+                if not ends:
+                    continue
+                links = [(target, w, ('end', step, c)) for target, w, step, c in ends]
             for nxt, w, how in links:
                 nc = cost + w
                 if nc < best.get(nxt, math.inf) - 1e-9:
