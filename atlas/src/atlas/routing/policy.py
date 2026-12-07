@@ -116,8 +116,8 @@ LIMITS: dict[str, str] = {
     'connectors_inferred': 'Some links join streets that stop short of each other. They are inferred.',
     'osm_paths_mapped_not_surveyed': 'Some paths come from OpenStreetMap. Maply has no survey photos of them: surface, '
                                      'width, kerbs and slopes there are not checked.',
-    'grade_from_elevation_model': 'Gradients come from the NSW 5 m elevation model. They are approximate, cover '
-                                  'stretches of about 30 m, and miss short ramps, kerbs and cross slopes.',
+    'grade_from_elevation_model': 'Gradients come from an elevation model (the NSW 5 m model unless a finer local DEM '
+                                  'was sampled; see summary.grade_source). They are approximate, cover stretches of about 30 m, and miss short ramps, kerbs and cross slopes.',
     'through_known_problems': 'No route avoids footpath that survey photos showed as a problem, so this preview goes '
                               'through it. Those parts are marked and are likely impassable until checked.',
     'government_registers': 'Some crossing and stair facts come from Transport for NSW and City of Sydney asset '

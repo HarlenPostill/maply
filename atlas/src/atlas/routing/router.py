@@ -742,6 +742,8 @@ class Router:
                 route_coords.extend(shown)
         add_gap(dc)
 
+        model = ('the NSW 5 m elevation model' if g.elevation_source == grade_model.SOURCE
+                 else 'a local elevation model')
         for leg in legs:
             if leg['kind'] not in ('footpath_side', 'mapped_path'):
                 continue
@@ -752,12 +754,12 @@ class Router:
                 what = 'path' if leg['kind'] == 'mapped_path' else 'footpath'
                 if acc['steep_m'] >= 5:
                     warn('steep_grade_mapped', 'prominent', leg['index'], start_at, None,
-                         f'About {acc["steep_m"]:.0f} m of this {what} is steeper than 1:12 (8.3 %) on the NSW 5 m '
-                         f'elevation model, up to about {acc["max_pct"]:.0f} %. Approximate, not measured on site.')
+                         f'About {acc["steep_m"]:.0f} m of this {what} is steeper than 1:12 (8.3 %) on {model}, '
+                         f'up to about {acc["max_pct"]:.0f} %. Approximate, not measured on site.')
                 elif acc['moderate_m'] >= 10:
                     warn('moderate_grade_mapped', 'info', leg['index'], start_at, None,
-                         f'About {acc["moderate_m"]:.0f} m of this {what} has a moderate grade (5 to 8.3 %) on the '
-                         'NSW 5 m elevation model. Approximate.')
+                         f'About {acc["moderate_m"]:.0f} m of this {what} has a moderate grade (5 to 8.3 %) on '
+                         f'{model}. Approximate.')
             if leg['kind'] == 'mapped_path':
                 leg['geometry'] = {'type': 'LineString', 'coordinates': leg.pop('_coords')}
                 leg.pop('_key'), leg.pop('_join_only')
@@ -819,7 +821,7 @@ class Router:
                 'route_m': _r(street_m + connector_m + mapped_m), 'street_m': _r(street_m), 'connector_m': _r(connector_m),
                 'mapped_path_m': _r(mapped_m), 'known_problem_m': _r(known_m),
                 'grade_m': {k: _r(grade_total[k]) for k in GRADE_KEYS} if g.elevation_available else None,
-                'grade_source': {'name': grade_model.SOURCE, 'approximate': True} if g.elevation_available else None,
+                'grade_source': {'name': g.elevation_source, 'approximate': True} if g.elevation_available else None,
                 'endpoint_gap_m': _r(oc.gap_m + dc.gap_m),
                 'evidence_m': {k: _r(v) for k, v in evidence.items()},
                 'designation_m': {k: _r(v) for k, v in designation.items()},

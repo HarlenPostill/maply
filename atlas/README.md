@@ -102,6 +102,25 @@ routing graph and derived views are rebuilt in the same transaction.
    deploy the new routing artifact. `uv run python -m atlas osm` refreshes OpenStreetMap paths when wanted, and
    `uv run python -m atlas sources` refreshes the TfNSW signal and City of Sydney stairs and lifts registers.
 
+### Finer grades from NSW 1 m LiDAR
+
+The default grades come from the NSW 5 m elevation service. NSW 1 m LiDAR DEM tiles (2 km × 2 km, MGA zone 56,
+CC BY) cannot be downloaded by script: order them for the City of Sydney area at
+[ELVIS](https://elevation.fsdf.org.au) and download the emailed links within 48 hours. Then:
+
+```bash
+uv sync --extra dem                                        # rasterio, for data builds only
+uv run python -m atlas grade-check > var/grade-check-5m.txt   # benchmark the current grades
+uv run python -m atlas elevation --dem ~/Downloads/dem/*.tif  # samples every 2 m; .asc tiles work too
+uv run python -m atlas grade-check                         # compare with the council's Navability ratings
+```
+
+`grade-check` compares the graph's grades with the City of Sydney's Navability effort ratings for 483
+park and foreshore paths. The 5 m model rates 52% of the council's Steep, Difficult descent and Strenuous
+paths as moderate or steep, and calls 3% of its Easy paths steep. A finer DEM should raise the first figure
+without raising the second. With 1 m data, a shorter `grade_window_m` in the policy would also catch short
+ramps; that is a policy change, so make it in a new policy version.
+
 Segments from all tagger jobs are published. If two jobs plan the identical
 geometry, the segment is kept once.
 

@@ -213,6 +213,7 @@ class Graph:
         self.osm_digest = osm_model.content_digest(osm_doc)
         self.elevation_digest = grade_model.content_digest(elevation_doc)
         self.osm_available, self.elevation_available = osm_doc is not None, elevation_doc is not None
+        self.elevation_source = (elevation_doc or {}).get('source') or grade_model.SOURCE
         self.authority_doc = authority_doc
         self.authority_digest = authority_model.content_digest(authority_doc)
         self.authority_available = authority_doc is not None

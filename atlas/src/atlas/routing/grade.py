@@ -153,21 +153,74 @@ def _query(points: list[tuple[float, float]], attempts: int = 6) -> list[float |
     raise SystemExit('The elevation service did not answer.')
 
 
-def build(graph, output: Path, previous: dict | None = None) -> dict:
-    """Sample every street piece and mapped path in `graph`. Reuses unchanged lines from `previous`."""
+class LocalDem:
+    """Heights from downloaded DEM tiles (GeoTIFF or ESRI ASCII grid), e.g. NSW 1 m LiDAR tiles ordered from ELVIS.
+
+    Needs the optional `dem` extra (rasterio): `uv sync --extra dem`. Points are transformed into each tile's own
+    CRS; where tiles overlap the finest one wins. A point on no tile, or on a nodata cell, has no height.
+    """
+
+    def __init__(self, paths: list[Path], attribution: str):
+        try:
+            import rasterio
+        except ImportError:
+            raise SystemExit('Sampling local DEM tiles needs rasterio: run `uv sync --extra dem`.') from None
+        self.datasets = sorted((rasterio.open(p) for p in paths), key=lambda d: abs(d.res[0] * d.res[1]))
+        if not self.datasets:
+            raise SystemExit('No DEM tiles given.')
+        res = min(abs(d.res[0]) for d in self.datasets)
+        names = sorted({Path(d.name).name for d in self.datasets})
+        self.source = (f'Local DEM, {res:g} m ({len(names)} tile{"s" if len(names) != 1 else ""}: '
+                       f'{", ".join(names[:3])}{" …" if len(names) > 3 else ""})')
+        self.attribution = attribution
+        self.service = 'local files'
+
+    def __call__(self, points: list[tuple[float, float]]) -> list[float | None]:
+        from rasterio.warp import transform
+        out: list[float | None] = [None] * len(points)
+        lngs, lats = [p[0] for p in points], [p[1] for p in points]
+        for ds in self.datasets:
+            todo = [i for i, v in enumerate(out) if v is None]
+            if not todo:
+                break
+            xs, ys = transform('EPSG:4326', ds.crs, [lngs[i] for i in todo], [lats[i] for i in todo])
+            b = ds.bounds
+            inside = [(i, x, y) for i, x, y in zip(todo, xs, ys) if b.left <= x < b.right and b.bottom < y <= b.top]
+            if not inside:
+                continue
+            nodata = ds.nodata
+            for (i, _, _), value in zip(inside, ds.sample([(x, y) for _, x, y in inside], indexes=1)):
+                v = float(value[0])
+                if (nodata is None or v != nodata) and -100 < v < 3000:
+                    out[i] = v
+        return out
+
+    def close(self):
+        for ds in self.datasets:
+            ds.close()
+
+
+def build(graph, output: Path, previous: dict | None = None, sampler: LocalDem | None = None,
+          spacing: float = SPACING_M) -> dict:
+    """Sample every street piece and mapped path in `graph`. Reuses unchanged lines from `previous` when it
+    came from the same source at the same spacing. `sampler` replaces the NSW 5 m service with local tiles."""
+    source = sampler.source if sampler else SOURCE
+    query = sampler if sampler else _query
+    batch = 5000 if sampler else BATCH
     lines: dict[str, tuple] = {}
     for piece in graph.pieces.values():
         lines[line_key(piece['edge'].coords)] = (piece['line'], piece['cum'])
     for el in graph.elements:
         if el.kind == 'mapped_path' and not el.join:
             lines[line_key(el.coords)] = (el.line, el.cum)
-    old = (previous or {}).get('lines', {})
+    same = (previous or {}).get('source') == source and (previous or {}).get('spacing_m') == spacing
+    old = (previous or {}).get('lines', {}) if same else {}
     out = {k: v for k, v in old.items() if k in lines}
     todo = []
     for key, (line, cum) in lines.items():
         if key in out:
             continue
-        for along in sample_positions(line, cum):
+        for along in sample_positions(line, cum, spacing):
             todo.append((key, along, graph.proj.lnglat(*point_at(line, cum, along))))
     log.info('%d lines, %d reused, %d points to sample', len(lines), len(out), len(todo))
     expected: dict[str, int] = {}
@@ -181,23 +234,24 @@ def build(graph, output: Path, previous: dict | None = None) -> dict:
         for key, samples in got.items():
             if done.get(key) == expected[key]:
                 out[key] = sorted(samples)
-        doc = {'format': FORMAT, 'source': SOURCE, 'attribution': ATTRIBUTION, 'service': SERVICE,
-               'spacing_m': SPACING_M, 'generated_at': datetime.now(timezone.utc).isoformat(), 'lines': out}
+        doc = {'format': FORMAT, 'source': source, 'attribution': sampler.attribution if sampler else ATTRIBUTION,
+               'service': sampler.service if sampler else SERVICE,
+               'spacing_m': spacing, 'generated_at': datetime.now(timezone.utc).isoformat(), 'lines': out}
         output.parent.mkdir(parents=True, exist_ok=True)
         tmp = output.with_suffix('.tmp')
         tmp.write_text(json.dumps(doc, separators=(',', ':')))
         tmp.replace(output)
 
-    for i in range(0, len(todo), BATCH):
-        chunk = todo[i:i + BATCH]
-        values = _query([p for _, _, p in chunk])
+    for i in range(0, len(todo), batch):
+        chunk = todo[i:i + batch]
+        values = query([p for _, _, p in chunk])
         for (key, along, _), h in zip(chunk, values):
             done[key] = done.get(key, 0) + 1
             if h is not None:
                 got.setdefault(key, []).append([round(along, 2), round(h, 2)])
-        n = i // BATCH + 1
+        n = i // batch + 1
         if n % 40 == 0:
             save()
-            log.info('sampled %d / %d points (checkpoint written)', min(i + BATCH, len(todo)), len(todo))
+            log.info('sampled %d / %d points (checkpoint written)', min(i + batch, len(todo)), len(todo))
     save()
     return {'lines': len(out), 'sampled_points': len(todo), 'missing_lines': len(lines) - len(out), 'output': str(output)}
