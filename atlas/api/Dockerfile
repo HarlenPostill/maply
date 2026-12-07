@@ -14,8 +14,9 @@ FROM python:3.13.7-slim-bookworm
 RUN useradd --system --uid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin app
 COPY --from=build /app/.venv /app/.venv
 COPY src/atlas /app/src/atlas
-# OSM-derived street classes (ODbL). Attribution is inside the file and in NOTICE.
-COPY var/osm_way_designations.json /app/var/osm_way_designations.json
+# The routing artifact (one atlas release, self-checking), OSM-derived street classes and pedestrian
+# paths (ODbL), and NSW elevation samples. Attribution is inside each file and in NOTICE.
+COPY var/ /app/var/
 COPY NOTICE /app/NOTICE
 # Remote upload/build caches can retain restrictive source directory modes. Set the
 # runtime permissions in the image itself, independently of the uploader's umask.
@@ -25,10 +26,11 @@ ENV PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     ATLAS_DESIGNATIONS_FILE=/app/var/osm_way_designations.json \
+    ATLAS_API_SNAPSHOT_FILE=/app/var/route_snapshot.json.gz \
     ATLAS_API_CLIENT_IP_HEADER="" \
     PORT=8080
 WORKDIR /app
 USER 10001:10001
-RUN python -c "from pathlib import Path; import atlas.routing.production; from atlas.routing.designation import load; assert load(Path('/app/var/osm_way_designations.json'))"
+RUN python -c "from pathlib import Path; import atlas.routing.production; from atlas.routing.designation import load; assert load(Path('/app/var/osm_way_designations.json')); from atlas.routing import artifact; artifact.read(Path('/app/var/route_snapshot.json.gz'))"
 EXPOSE 8080
 CMD ["python", "-m", "atlas.routing.production"]

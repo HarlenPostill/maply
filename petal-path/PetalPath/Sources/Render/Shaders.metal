@@ -266,12 +266,36 @@ fragment float4 groundFragment(GroundOut in [[stage_in]],
         float fade = (1.0 - fogAmount(in.local, frame)) * frame.scroll.w;
         return float4(0.120, 0.110, 0.200, 0.34 * fade);
     }
+    case 13: {  // trip path: petal pink, with soft light flowing towards the destination. u is metres along.
+        float t = frame.scroll.z;
+        float flow = fract((in.u - t * 14.0) / 22.0);
+        float glow = smoothstep(0.0, 0.35, flow) * (1.0 - smoothstep(0.35, 0.5, flow));
+        c = mix(float3(0.955, 0.640, 0.735), float3(1.000, 0.930, 0.900), glow * 0.75);
+        break; }
+    case 14:    // trip kerb
+        c = float3(0.700, 0.290, 0.420);
+        break;
+    case 15: {  // destination: a rose disc with a ring pulsing outwards. u is 0 at the centre, 1 at the rim.
+        float t = frame.scroll.z, r = in.u;
+        float pulse = fract(t * 0.55);
+        float ring = (1.0 - smoothstep(0.0, 0.07, abs(r - pulse))) * (1.0 - pulse);
+        c = mix(float3(0.955, 0.640, 0.735), float3(0.700, 0.290, 0.420), smoothstep(0.86, 0.9, r));
+        c = mix(c, float3(1.000, 0.960, 0.900), max(ring, 1.0 - smoothstep(0.16, 0.2, r)));
+        break; }
+    case 16: {  // trip over a mapped path Maply never surveyed: pale blue dashes. u is metres along.
+        float dash = step(0.5, fract(in.u / 12.0));
+        c = mix(float3(0.560, 0.700, 0.930), float3(0.930, 0.950, 1.000), dash);
+        break; }
+    case 17: {  // trip through footpath the survey excluded: red and cream warning bands.
+        float band = step(0.5, fract(in.u / 7.0));
+        c = mix(float3(0.850, 0.180, 0.180), float3(1.000, 0.880, 0.780), band * 0.8);
+        break; }
     default:
         c = lawn(w);
         break;
     }
     // The lawn keeps the demo's linear values. Everything else was picked by eye in sRGB.
-    if (kind >= 2 && kind <= 10) c = pow(c, 2.2);
+    if ((kind >= 2 && kind <= 10) || (kind >= 13 && kind <= 17)) c = pow(c, 2.2);
     // contact shadow under the character
     float2 s = in.local / (float2(0.26, 0.20) * frame.world.w);
     c *= 1.0 - (1.0 - smoothstep(0.25, 1.0, length(s))) * 0.34;

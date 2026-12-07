@@ -7,6 +7,7 @@ import simd
 final class GameState: ObservableObject {
     private static let outfitKey = "outfit"
     private static let locationKey = "useMyLocation"
+    private static let lightMapKey = "alwaysLightTripMap"
 
     @Published var outfit = Outfit() { didSet { saveOutfit() } }
     @Published var settingsOpen = false
@@ -14,6 +15,8 @@ final class GameState: ObservableObject {
     /// Off is the fake location in Sydney, walked by joystick. On follows the device.
     @Published var useMyLocation = false { didSet { UserDefaults.standard.set(useMyLocation, forKey: Self.locationKey) } }
     @Published var locationBlocked = false
+    /// A display preference: keep the trip map light in dark mode, for glare. Not trip data.
+    @Published var alwaysLightTripMap = false { didSet { UserDefaults.standard.set(alwaysLightTripMap, forKey: Self.lightMapKey) } }
     /// The joystick has walked away from the real position.
     @Published var wandering = false
     @Published var backend = "…"
@@ -35,9 +38,14 @@ final class GameState: ObservableObject {
     var wantsFreshFix = false
     static let lowestPitch: Float = 0.06
     var start = GeoCoordinate.circularQuay
+    /// The trip the game paints on its map. Set by the sheet, read by the scene every frame.
+    var route: GameRoute?
+    /// How much of the screen's height the sheet covers, 0...1. The camera keeps her centred above it.
+    var sheetCover: Float = 0
 
     init() {
         useMyLocation = UserDefaults.standard.bool(forKey: Self.locationKey)
+        alwaysLightTripMap = UserDefaults.standard.bool(forKey: Self.lightMapKey)
         if let d = UserDefaults.standard.data(forKey: Self.outfitKey),
            let o = try? JSONDecoder().decode(Outfit.self, from: d) { outfit = o }
         #if DEBUG
@@ -117,6 +125,7 @@ final class GameScene {
     private let gps: GPSLocationSource
     private var gpsRunning = false
     let streamer: MapStreamer
+    let routeOverlay: RouteOverlay
     private let baseVertices: MTLBuffer, baseIndices: MTLBuffer, baseIndexCount: Int
 
     private var facing: Float = 0          // radians about up, 0 faces the camera's default south
@@ -124,6 +133,7 @@ final class GameScene {
     private var time: Float = 0
     private var idleTimer: Float = 7, blinkTimer: Float = 2.5, blinkHold: Float = 0
     private var framing: Float = 0         // 0 follow camera, 1 dressing room close-up
+    private var lens: Float = 0            // eased vertical lens shift, NDC, to frame her above the sheet
     private var streetTimer: Float = 0
     private var pattern = PatternAnchor()
     #if DEBUG
@@ -142,6 +152,7 @@ final class GameScene {
         gps = GPSLocationSource(start: state.start)
         location = joystick
         streamer = MapStreamer(device: device)
+        routeOverlay = RouteOverlay(device: device)
 
         // Lawn under everything, recentred on the player every frame. Fine enough to bend.
         var v = [GroundVertex](), idx = [UInt32]()
@@ -161,10 +172,17 @@ final class GameScene {
     /// Buffers that never change, for the Metal 4 residency set.
     var staticBuffers: [MTLBuffer] { [baseVertices, baseIndices] }
 
+    /// Buffers made and dropped since last asked, from map tiles and the trip.
+    func takeResidencyChanges() -> (added: [MTLBuffer], removed: [MTLBuffer]) {
+        let a = streamer.takeResidencyChanges(), b = routeOverlay.takeResidencyChanges()
+        return (a.added + b.added, a.removed + b.removed)
+    }
+
     func update(dt: Float) {
         time += dt
         syncLocationMode()
         framing += ((state.settingsOpen ? 1 : 0) - framing) * min(1, dt * 7)
+        lens += (min(state.sheetCover, 0.6) * 0.9 - lens) * min(1, dt * 9)
         var stick = state.settingsOpen ? SIMD2<Float>(0, 0) : state.stick
         #if DEBUG
         if let a = autoWalk, !state.settingsOpen { stick = SIMD2(sin(a), cos(a)) }
@@ -211,6 +229,7 @@ final class GameScene {
 
         let at = Mercator.project(location.coordinate)
         streamer.update(centre: at)
+        routeOverlay.sync(state.route)
 
         streetTimer -= dt
         if streetTimer <= 0 {
@@ -296,7 +315,13 @@ final class GameScene {
         let aim = target + SIMD3(0, low * (1 - f) * distance * 0.2, 0)
         let curve = Self.curvature * (1 - 0.8 * low)
         let fovY: Float = 0.80, aspect = width / height
-        let viewProj = perspective(fovY: fovY, aspect: aspect, near: 2, far: 2200) * lookAt(eye, aim, SIMD3(0, 1, 0))
+        // Lens shift rather than a camera move: the view stays the same, only drawn higher on the
+        // screen, so she sits in the middle of the part the sheet leaves. The dressing room frames
+        // her above the sheet itself, so the shift fades out there.
+        let shift = lens * (1 - f)
+        var lensShift = matrix_identity_float4x4
+        lensShift.columns.3.y = shift           // clip y += shift × w
+        let viewProj = lensShift * perspective(fovY: fovY, aspect: aspect, near: 2, far: 2200) * lookAt(eye, aim, SIMD3(0, 1, 0))
 
         let forward = simd_normalize(aim - eye), right = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0)))
         let up = simd_cross(right, forward), halfHeight = tan(fovY / 2)
@@ -317,7 +342,7 @@ final class GameScene {
                              world: SIMD4(curve, fogEnd * 0.55, fogEnd, s),
                              playerClip: SIMD4((ndc.x * 0.5 + 0.5) * width, (0.5 - ndc.y * 0.5) * height, ndc.z, radius),
                              skyRight: SIMD4(right * halfHeight * aspect, 0), skyUp: SIMD4(up * halfHeight, 0),
-                             skyForward: SIMD4(forward, 0))
+                             skyForward: SIMD4(forward - up * halfHeight * shift, 0))
     }
 
     /// How far from the player the bent world drops out of sight, on the side facing away from the
@@ -344,6 +369,11 @@ final class GameScene {
                 guard !r.isEmpty, let v = t.groundVertices, let i = t.groundIndices else { continue }
                 out.append(MapDraw(pass: layer == .shadow ? .shadow : .ground, vertices: v, indices: i,
                                    indexOffset: r.lowerBound * 4, indexCount: r.count, uniforms: u))
+            }
+            // The trip goes over every road and under the building shadows.
+            if layer == .road, let v = routeOverlay.vertices, let i = routeOverlay.indices {
+                let u = DrawUniforms(origin: SIMD2<Float>((routeOverlay.origin - at) * g), scale: Float(g))
+                out.append(MapDraw(pass: .ground, vertices: v, indices: i, indexOffset: 0, indexCount: routeOverlay.indexCount, uniforms: u))
             }
         }
         for (t, u) in placed {

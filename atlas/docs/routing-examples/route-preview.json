@@ -2,14 +2,15 @@
   "api_version": "maply-route-preview/1",
   "status": "unverified_preview",
   "navigation_allowed": false,
+  "plan_tier": "surveyed",
   "release": {
     "id": 1,
     "published_at": "2026-11-04T11:47:49Z",
     "schema_version": "maply-accessibility/1",
     "fingerprint": "ffffffffffff"
   },
-  "graph_version": "r1-9cbb31d9e384",
-  "policy_version": "manual_chair_v1",
+  "graph_version": "r1-65cc0f9efb88",
+  "policy_version": "manual_chair_v2",
   "as_of_date": "2026-11-05",
   "endpoints": {
     "origin": {
@@ -51,6 +52,10 @@
     "route_m": 130.0,
     "street_m": 130.0,
     "connector_m": 0.0,
+    "mapped_path_m": 0.0,
+    "known_problem_m": 0.0,
+    "grade_m": null,
+    "grade_source": null,
     "endpoint_gap_m": 18.0,
     "evidence_m": {
       "observed_m": 115.0,
@@ -271,6 +276,8 @@
       },
       "observations": 5,
       "flagged_uncertain": 0,
+      "known_problems": [],
+      "grade": null,
       "imagery_months": {
         "from": "2019-06",
         "to": "2024-03"
@@ -307,6 +314,7 @@
         "crossing_steps": 0,
         "crossing_level_or_ramp": 0
       },
+      "mapped": null,
       "geometry": {
         "type": "Point",
         "coordinates": [
@@ -340,6 +348,8 @@
       },
       "observations": 4,
       "flagged_uncertain": 1,
+      "known_problems": [],
+      "grade": null,
       "imagery_months": {
         "from": "2024-03",
         "to": "2024-03"

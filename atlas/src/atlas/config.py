@@ -11,6 +11,9 @@ TAGGER = REPO / 'tagger'
 COVERAGE_FILE = TAGGER / 'config' / 'city_of_sydney_approx.geojson'
 STREET_FILE = TAGGER / 'data' / 'osm' / 'city_of_sydney_streets.geojson'
 DESIGNATIONS_FILE = ROOT / 'var' / 'osm_way_designations.json'
+SNAPSHOT_FILE = ROOT / 'var' / 'route_snapshot.json.gz'
+OSM_FILE = ROOT / 'var' / 'osm_pedestrian.json'
+ELEVATION_FILE = ROOT / 'var' / 'elevation_samples.json'
 DEFAULT_SOURCE_URL = 'postgresql://maply:maply@127.0.0.1:5433/maply'
 
 

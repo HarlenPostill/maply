@@ -14,7 +14,7 @@ Bundle id `com.harlenpostill.PetalPath`, team `Z43R7TX7Z9`, iOS 26 or later.
 | `Sources/Game/` | `GameScene` runs the player and camera and builds the draw list. `LocationSource` is where the player is. |
 | `Sources/Render/` | `Metal4Renderer` is the real renderer, `SimulatorRenderer` a classic Metal preview. They share `Shaders.metal`, `RenderStates` and `GameScene.mapDraws()`. |
 | `Sources/Character/` | `GLB`, `Animator` and `Wardrobe`, copied from `player-character/`. |
-| `Sources/App/` | SwiftUI: HUD, joystick, settings sheet. |
+| `Sources/App/` | SwiftUI: HUD, joystick and the always-open game sheet (`GameSheet`) with its pages: home, trip planning (`TripSheet`) and the wardrobe. |
 
 The character source lives in `../player-character/`. After re-exporting there, copy `export/player.glb` and any
 new textures to `PetalPath/Resources/`.
@@ -65,6 +65,19 @@ Scale is deliberately not literal. `GameScene.playerScale` makes the character 3
 and `TileMesher.toyHeight` squashes towers so 200 m becomes 61 m. Roads are wider than life for the same reason.
 Walk speed follows from the scale: `walkSpeed` × 30 keeps the feet locked, about 9 m/s of real ground.
 
+## The game sheet
+
+The whole UI is one custom bottom sheet that never closes (`GameSheet`), resting at minimised, half or full
+height. Pages swap inside it: home (search and where you are), the trip, and the wardrobe. Pages mark their
+headers `.sheetDraggable()` so dragging never fights a scroll view. New game features add a `HomeSection`
+on the home page or a new page in `GameView.Page`. Floating controls sit on the sheet's top edge, and the
+camera shifts its lens so the character stays centred in the space the sheet leaves.
+
+A trip is drawn in the game world by `RouteOverlay`: a ground ribbon above the roads with light flowing to
+the destination, and a pulsing ring where it ends. The HUD's pointer gives the straight-line direction and
+distance. Apple maps still appear in the sheet wherever Apple Maps search results or the whole route are shown,
+and warnings or legs open a full-screen Apple map (`TripRouteMap`).
+
 ## Location
 
 `LocationSource` has two implementations. `JoystickLocationSource` is the fake location, starting at Circular Quay.
@@ -100,8 +113,21 @@ game map. Code is in `Sources/Trip/` (models, search, client, wording) and `Sour
   appear with an Apple map, and Apple map data not to be stored, so the sheet shows a MapKit map
   beside results and nothing is saved.
 - "My location" is the raw device fix, never the eased or joystick-moved character. It needs a
-  fix within 50 m and 30 s. While device location is enabled, an unavailable fix never silently
-  becomes a character start. Character starts are labelled simulated.
+  fix within 50 m and 30 s. It is the default start whenever the app may use location, whatever the
+  game's walk mode: `TripLocator` reads the device only while the trip sheet is open and never changes
+  the game's "Use my location" setting. Permission is asked only when "My location" is tapped. While
+  location is allowed, an unavailable fix never silently becomes a character start. Character starts
+  are labelled simulated. An old or rough reading of the same place doesn't count as a changed start.
+- A tapped search result resolves to the Apple place whose name best matches it. When Apple's place has
+  another name, the sheet says "Apple Maps' match for …" rather than showing the tapped title.
+- Trip screens follow the system appearance, with adaptive route, casing and marker colours, Increase
+  Contrast variants, an opaque sheet under Reduce Transparency or Increase Contrast, and no camera
+  animation under Reduce Motion. "Always light trip map" in the settings sheet keeps only the map light,
+  for glare. It is a display preference stored in UserDefaults, not trip data.
+- The result leads with a pinned header (destination, start, distance, what wasn't checked, the preview
+  notice once, Steps and the only close button). Warnings come in two tiers, seen in survey photos and
+  not checked or not known; survey detail, the map key, limits and provenance sit in "About this data".
+  Warnings, steps and map markers point at each other, and "Show route" returns the map to the trip.
 - Where routes come from (`RouteServiceConfiguration.endpoint`):
   - Release builds use only the deployed HTTPS service and ignore every debug hook.
   - Debug builds on a phone use the deployed service, because 127.0.0.1 there is the phone itself.
@@ -117,9 +143,31 @@ game map. Code is in `Sources/Trip/` (models, search, client, wording) and `Sour
   has no transport exception.
 - Each request to the service waits up to 120 s (`MaplyRouteService.requestTimeout`), once, with no retry loop. The
   free-plan host sleeps when idle and takes about 30–90 s to wake. Planning shows its progress state the whole
-  time, and changing the start or the destination cancels the request.
+  time, says the service may be waking up after 5 s, and has a Cancel button. Changing the start or the
+  destination also cancels the request.
 - A 429, or a gateway page with no API body (502, 503, 504), shows the existing "busy" or "can't reach the service"
   message with Try again. A request that times out shows "can't reach the service" with Try again.
+- The summary leads with the service's `plan_tier` when it isn't plain `surveyed`: ends joined to footpath up to
+  250 m away, paths mapped in OpenStreetMap that Maply never surveyed (drawn dashed blue on Apple maps and in the
+  game ribbon), or a route that goes through footpath the survey excluded (drawn red, with red bands in the game).
+  OpenStreetMap crossing and path tags are shown as "mapped in OpenStreetMap as …, not checked by Maply".
+  Elevation-model slope bands appear under "About this data" as estimates. Older responses without these fields
+  still decode; unknown leg kinds are shown generically, and legs or warnings that can't be read are left out
+  with a notice at the top.
+- Always something to show. When the service answers `outside_coverage`, `too_far_from_network`,
+  `no_eligible_footpath_nearby` or `no_route` (or the app already knows an end is outside the area), the trip asks
+  Apple Maps for a standard walking route (`WalkingDirections`, `MKDirections` with `.walking`) and labels it as not
+  checked for wheelchairs, with why Maply couldn't plan it. If Apple Maps also fails, it shows the straight line and
+  its distance. Neither is painted in the game: Apple's line stays on Apple maps. Busy, loading, unreachable and
+  timed-out requests keep their Try again and never fall back.
+- "Help map this" on a fallback saves the gap (the end the service named, or the midpoint) to UserDefaults
+  (`HelpMapList`, at most 50, on this device only, nothing sent). Saved gaps are a "Help map" `HomeSection` on the
+  home page; tapping one opens it as the destination. Note this stores a place name and coordinate, which may come
+  from an Apple Maps search result.
+- Debug builds have a "Route service" section in the wardrobe/settings page with "Wake route service". It calls
+  `GET /v1/health` on the configured endpoint, polls every 2 s while the service answers 503 `data_unavailable`, for
+  at most 120 s, then shows elapsed time, status, release, graph version, snapshot source, uptime and startup time,
+  and whether it was a cold start (uptime under elapsed + 5 s). Sample data or no service says there's nothing to wake.
 
 Trip hooks in Debug, as environment variables or `PP_NAME=value` launch arguments: `PP_ROUTE_API=<url>|off`,
 `PP_ROUTE_SAMPLE=1` (labelled sample layout data), `PP_TRIP=1`, `PP_DEST=lat,lon[,name]`, `PP_TRIP_PLAN=1`.

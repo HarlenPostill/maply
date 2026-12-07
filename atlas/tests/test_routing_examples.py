@@ -16,6 +16,7 @@ from atlas.routing.api import create_app
 from atlas.routing.policy import Policy
 from atlas.routing.service import Service
 from routing_town import AS_OF, Town, designations, ll
+from test_routing_fallbacks import elevation_for, mall_without_footpath, node, osm_doc, way
 
 EXAMPLES = Path(__file__).resolve().parents[1] / 'docs' / 'routing-examples'
 
@@ -60,10 +61,30 @@ def generated() -> dict[str, object]:
         'snapshot_changed': post({**request, 'expected_graph_version': 'r1-000000000000'}),
         'invalid_request': post({'origin': ll(130, 20)}),
     }
+    # A path from Island Lane past the Mall's dead end, a signalised mid-block crossing of Main Street,
+    # and a steep Side Street on the elevation model.
+    osm = osm_doc([way(9001, [(50, 295), (120, 250), (194, 203)], [1, 2, 3], surface='asphalt'),
+                   way(9003, [(150, -8), (150, 0), (150, 8)], [11, 12, 13], footway='crossing', crossing='traffic_signals')],
+                  [node(11, (150, -8), barrier='kerb', kerb='lowered'), node(13, (150, 8), barrier='kerb', kerb='lowered'),
+                   node(12, (150, 0), highway='crossing', crossing='traffic_signals')])
+    mapped = Service(lambda: example_town().snapshot(), designations(), today=lambda: AS_OF, osm=osm,
+                     elevation=elevation_for(example_town(), 'side', 10.0))
+    mapped.refresh()
+    mapped_client = TestClient(create_app(mapped))
+    mapped_route = mapped_client.post('/v1/route-preview', json={'origin': ll(50, 306), 'destination': ll(150, -6)}).json()
+    crossing_route = mapped_client.post('/v1/route-preview', json={'origin': ll(150, 6), 'destination': ll(150, -6)}).json()
+    no_designation = {**designations(), 'ways': [w for w in designations()['ways'] if w['name'] != 'Mall']}
+    problems = Service(lambda: mall_without_footpath().snapshot(), no_designation, policy=Policy(reach_max_m=0),
+                       today=lambda: AS_OF)
+    problems.refresh()
+    problem_route = TestClient(create_app(problems)).post('/v1/route-preview', json={
+        'origin': ll(206, 150), 'destination': ll(206, 190)}).json()
     loading = TestClient(create_app(Service(lambda: example_town().snapshot()))).get('/v1/coverage').json()
     errors['data_unavailable'] = loading
     return {'coverage.json': client.get('/v1/coverage').json(), 'route-preview-request.json': request,
-            'route-preview.json': post(request), 'errors.json': errors}
+            'route-preview.json': post(request), 'errors.json': errors,
+            'route-preview-mapped.json': mapped_route, 'route-preview-crossing.json': crossing_route,
+            'route-preview-known-problems.json': problem_route}
 
 
 def test_examples_match_the_api():

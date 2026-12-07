@@ -12,14 +12,14 @@ SLOPE_CATEGORIES = ('apparently_level', 'gentle', 'moderate', 'steep')
 SURFACE_CONCERN = {'loose_gravel', 'earth', 'sand', 'grass', 'rounded_cobblestones'}
 
 
-@dataclass
+@dataclass(slots=True)
 class Finding:
     code: str
     severity: str          # 'prominent' or 'info'
     message: str
 
 
-@dataclass
+@dataclass(slots=True)
 class ObservationFacts:
     footpath: str | None                       # present, absent or None (unknown)
     flagged: bool                              # needs_verification: uncertain

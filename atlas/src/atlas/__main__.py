@@ -1,7 +1,10 @@
-"""uv run python -m atlas {migrate,publish,verify,status,serve,designations}
+"""uv run python -m atlas {migrate,publish,verify,status,serve,designations,snapshot,osm,elevation}
 
 migrate       Apply pending schema migrations to ATLAS_DATABASE_URL.
-publish       Extract the tagger dataset (read-only) and replace the survey layer.
+publish       Extract the tagger dataset (read-only) and replace the survey layer, then write the routing artifact.
+snapshot      Write the routing artifact (var/route_snapshot.json.gz) from the atlas, read-only.
+osm           Fetch OpenStreetMap paths, crossings and kerbs for the survey area into var/osm_pedestrian.json.
+elevation     Sample NSW 5 m elevation along every street and mapped path into var/elevation_samples.json.
 verify        Compare the production database with a fresh tagger extract.
 status        Print the production database summary.
 serve         Run the read-only route preview API (see ROUTING_API.md).
@@ -17,7 +20,8 @@ from pathlib import Path
 
 import psycopg
 
-from atlas.config import COVERAGE_FILE, DESIGNATIONS_FILE, STREET_FILE, source_url, target_url
+from atlas.config import (COVERAGE_FILE, DESIGNATIONS_FILE, ELEVATION_FILE, OSM_FILE, SNAPSHOT_FILE, STREET_FILE,
+                          source_url, target_url)
 from atlas.extract import extract
 from atlas.migrate import migrate
 from atlas.publish import publish
@@ -34,6 +38,12 @@ def connect_source() -> psycopg.Connection:
     # The tagger database is only ever read.
     return psycopg.connect(source_url(), connect_timeout=10, application_name='maply-atlas-extract',
                            options='-c default_transaction_read_only=on')
+
+
+def write_artifact(path: Path) -> dict:
+    from atlas.routing import artifact
+    from atlas.routing.snapshot import load_with_retry
+    return artifact.write(load_with_retry(target_url()), path)
 
 
 def read_dataset():
@@ -55,6 +65,18 @@ def main(argv=None) -> int:
     p.add_argument('--port', type=int, default=8765)
     p.add_argument('--refresh-s', type=float, default=600, help='how often to check atlas content, designations and the date for changes')
     p.add_argument('--designations', type=Path, default=DESIGNATIONS_FILE)
+    p.add_argument('--snapshot', type=Path, nargs='?', const=SNAPSHOT_FILE, default=None,
+                   help='serve from the routing artifact instead of the database (default path: var/route_snapshot.json.gz)')
+    p.add_argument('--osm', type=Path, default=OSM_FILE)
+    p.add_argument('--elevation', type=Path, default=ELEVATION_FILE)
+    p = sub.add_parser('snapshot')
+    p.add_argument('--output', type=Path, default=SNAPSHOT_FILE)
+    p = sub.add_parser('osm')
+    p.add_argument('--output', type=Path, default=OSM_FILE)
+    p = sub.add_parser('elevation')
+    p.add_argument('--snapshot', type=Path, default=SNAPSHOT_FILE)
+    p.add_argument('--osm', type=Path, default=OSM_FILE)
+    p.add_argument('--output', type=Path, default=ELEVATION_FILE)
     p = sub.add_parser('designations')
     p.add_argument('--street-file', type=Path, default=STREET_FILE)
     p.add_argument('--output', type=Path, default=DESIGNATIONS_FILE)
@@ -68,15 +90,38 @@ def main(argv=None) -> int:
         from atlas.routing.designation import build
         print(json.dumps(build(args.street_file, args.output), indent=2))
         return 0
+    if args.command in ('osm', 'elevation', 'snapshot'):
+        import logging
+        logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
+    if args.command == 'osm':
+        from atlas.routing.osm import build
+        print(json.dumps(build(COVERAGE_FILE, args.output), indent=2))
+        return 0
+    if args.command == 'elevation':
+        from datetime import date
+        from atlas.routing import artifact, designation, grade, osm
+        from atlas.routing.graph import Graph
+        from atlas.routing.policy import DEFAULT_POLICY
+        graph = Graph(artifact.read(args.snapshot), DEFAULT_POLICY, designation.load(DESIGNATIONS_FILE), date.today(),
+                      osm.load(args.osm), keep_coords=True)
+        print(json.dumps(grade.build(graph, args.output, grade.load(args.output)), indent=2))
+        return 0
+    if args.command == 'snapshot':
+        print(json.dumps(write_artifact(args.output), indent=2))
+        return 0
     if args.command == 'serve':
         import logging
         from atlas.routing.api import serve
-        from atlas.routing.service import database_service
+        from atlas.routing.service import database_service, file_service
         logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
         if not args.designations.is_file():
             print(f'No designations file at {args.designations}: no street gets the pedestrian/shared allowance. '
                   'Run `python -m atlas designations` to create it.', file=sys.stderr)
-        serve(database_service(target_url(), args.designations), args.host, args.port, args.refresh_s)
+        if args.snapshot:
+            service = file_service(args.snapshot, args.designations, osm_path=args.osm, elevation_path=args.elevation)
+        else:
+            service = database_service(target_url(), args.designations, osm_path=args.osm, elevation_path=args.elevation)
+        serve(service, args.host, args.port, args.refresh_s)
         return 0
 
     if args.command == 'api-role':
@@ -110,6 +155,10 @@ def main(argv=None) -> int:
             problems = compare(report, read_dataset())
             print(json.dumps({**report, 'problems': problems}, indent=2, default=str))
             return 1 if problems else 0
+    if args.command == 'publish':
+        # The routing artifact the API image carries, read back read-only exactly as the API would.
+        print(json.dumps({'routing_artifact': write_artifact(SNAPSHOT_FILE)}, indent=2))
+        print('Redeploy atlas-api (api/provision.sh) to serve this release.', file=sys.stderr)
     return 0
 
 

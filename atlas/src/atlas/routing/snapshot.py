@@ -42,7 +42,7 @@ class Release:
                 'schema_version': self.schema_version, 'fingerprint': self.fingerprint[:12]}
 
 
-@dataclass
+@dataclass(slots=True)
 class SegmentRow:
     id: int
     street_name: str | None
@@ -51,7 +51,7 @@ class SegmentRow:
     coords: list
 
 
-@dataclass
+@dataclass(slots=True)
 class EdgeRow:
     id: int
     kind: str
@@ -64,7 +64,7 @@ class EdgeRow:
     coords: list
 
 
-@dataclass
+@dataclass(slots=True)
 class ObservationRow:
     id: int
     segment_id: int
@@ -77,6 +77,7 @@ class ObservationRow:
     needs_verification: bool
     source: str
     features: list[tuple[str, dict]] = field(default_factory=list)
+    facts: object = None     # classified features, set by Snapshot.compact(); then `features` is dropped
 
 
 @dataclass
@@ -91,9 +92,27 @@ class Snapshot:
     marker: tuple                                    # database content marker read in the same transaction
     content_hash: str = ''
 
+    compacted: bool = False
+
     def __post_init__(self):
         if not self.content_hash:
             self.content_hash = compute_content_hash(self)
+
+    def compact(self) -> 'Snapshot':
+        """Keep only what routing reads: each observation's classified facts replace its raw feature tags.
+
+        The content hash was computed from the full data first, so versions are unchanged. A compacted
+        snapshot cannot be written as a routing artifact.
+        """
+        from atlas.routing.evidence import classify
+        for o in self.observations:
+            if o.facts is None:
+                o.facts = classify(o.footpath, o.needs_verification, o.features)
+            o.features = []
+        for g in self.segments.values():
+            g.coords = []             # routing reads edge geometry only
+        self.compacted = True
+        return self
 
 
 def compute_content_hash(s: Snapshot) -> str:

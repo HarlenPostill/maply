@@ -1,0 +1,749 @@
+{
+  "api_version": "maply-route-preview/1",
+  "status": "unverified_preview",
+  "navigation_allowed": false,
+  "plan_tier": "mapped_paths",
+  "release": {
+    "id": 1,
+    "published_at": "2026-11-04T11:47:49Z",
+    "schema_version": "maply-accessibility/1",
+    "fingerprint": "ffffffffffff"
+  },
+  "graph_version": "r1-3544805916f3",
+  "policy_version": "manual_chair_v2",
+  "as_of_date": "2026-11-05",
+  "endpoints": {
+    "origin": {
+      "requested": [
+        151.2005417,
+        -33.8972481
+      ],
+      "matched": [
+        151.2005417,
+        -33.8972661
+      ],
+      "gap_m": 2.0,
+      "street_name": "Island Lane",
+      "side": "left",
+      "facing": "north",
+      "side_ambiguous": false,
+      "matching": "nearest_side",
+      "crossed_streets": []
+    },
+    "destination": {
+      "requested": [
+        151.2016252,
+        -33.900054
+      ],
+      "matched": [
+        151.2016252,
+        -33.900036
+      ],
+      "gap_m": 2.0,
+      "street_name": "Main Street",
+      "side": "right",
+      "facing": "south",
+      "side_ambiguous": false,
+      "matching": "nearest_side",
+      "crossed_streets": []
+    }
+  },
+  "summary": {
+    "route_m": 528.6,
+    "street_m": 350.0,
+    "connector_m": 0.0,
+    "mapped_path_m": 178.6,
+    "known_problem_m": 0.0,
+    "grade_m": {
+      "gentle_m": 0.0,
+      "moderate_m": 0.0,
+      "steep_m": 100.0,
+      "no_data_m": 428.6
+    },
+    "grade_source": {
+      "name": "NSW 5 m elevation (NSW Spatial Services, NSW_5M_Elevation)",
+      "approximate": true
+    },
+    "endpoint_gap_m": 4.0,
+    "evidence_m": {
+      "observed_m": 350.0,
+      "uncertain_m": 0.0,
+      "unknown_m": 0.0
+    },
+    "designation_m": {
+      "ordinary_m": 250.0,
+      "designated_pedestrian_m": 100.0,
+      "designated_shared_m": 0.0,
+      "ambiguous_m": 0.0
+    },
+    "imagery_age_m": {
+      "within_3y_m": 350.0,
+      "older_than_3y_m": 0.0,
+      "undated_m": 0.0,
+      "no_observation_m": 0.0
+    },
+    "imagery_months": {
+      "from": "2024-03",
+      "to": "2024-03"
+    },
+    "crossings": {
+      "count": 2,
+      "shared_surface_transitions": 1
+    },
+    "connectors": {
+      "count": 0
+    },
+    "observations": {
+      "count": 26,
+      "flagged_uncertain": 0
+    }
+  },
+  "slope_observations": {
+    "unit": "feature_observations",
+    "footpath": {
+      "longitudinal": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "cross": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      }
+    },
+    "driveway": {
+      "longitudinal": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "cross": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      }
+    },
+    "kerb_ramp": {
+      "slope": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "longitudinal": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "cross": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      }
+    },
+    "crossing": {
+      "longitudinal": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "cross": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      }
+    },
+    "observations_without_slope": 26
+  },
+  "width": {
+    "status": "not_measured"
+  },
+  "warnings": [
+    {
+      "code": "endpoint_gap_not_assessed",
+      "severity": "info",
+      "leg": 0,
+      "at": [
+        151.2005417,
+        -33.8972481
+      ],
+      "observed_on": null,
+      "message": "The 2 m between the origin and the footpath is not assessed."
+    },
+    {
+      "code": "crossing_unverified",
+      "severity": "prominent",
+      "leg": 2,
+      "at": [
+        151.2010835,
+        -33.897302
+      ],
+      "observed_on": null,
+      "message": "Crossing Island Lane: the crossing point, kerb ramps and kerb heights are not known."
+    },
+    {
+      "code": "mapped_path_unsurveyed",
+      "severity": "prominent",
+      "leg": 4,
+      "at": [
+        151.2005417,
+        -33.897338
+      ],
+      "observed_on": null,
+      "message": "This path comes from OpenStreetMap. Maply has no survey photos of it, so its surface, width, kerbs and slopes are not checked."
+    },
+    {
+      "code": "shared_surface_transition_unverified",
+      "severity": "prominent",
+      "leg": 5,
+      "at": [
+        151.202167,
+        -33.8982014
+      ],
+      "observed_on": null,
+      "message": "Moving across Mall: the surface and kerbs here are not known."
+    },
+    {
+      "code": "steep_grade_mapped",
+      "severity": "prominent",
+      "leg": 7,
+      "at": [
+        151.2021236,
+        -33.8991007
+      ],
+      "observed_on": null,
+      "message": "About 100 m of this footpath is steeper than 1:12 (8.3 %) on the NSW 5 m elevation model, up to about 10 %. Approximate, not measured on site."
+    },
+    {
+      "code": "crossing_unverified",
+      "severity": "prominent",
+      "leg": 8,
+      "at": [
+        151.202167,
+        -33.9
+      ],
+      "observed_on": null,
+      "message": "Crossing Main Street: the crossing point, kerb ramps and kerb heights are not known."
+    },
+    {
+      "code": "endpoint_gap_not_assessed",
+      "severity": "info",
+      "leg": 10,
+      "at": [
+        151.2016252,
+        -33.900054
+      ],
+      "observed_on": null,
+      "message": "The 2 m between the destination and the footpath is not assessed."
+    }
+  ],
+  "warnings_truncated": false,
+  "legs": [
+    {
+      "index": 0,
+      "kind": "endpoint_gap",
+      "which": "origin",
+      "length_m": 2.0,
+      "evidence": "not_assessed",
+      "matching": "nearest_side",
+      "crossed_streets": [],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.2005417,
+            -33.8972481
+          ],
+          [
+            151.2005417,
+            -33.8972661
+          ]
+        ]
+      }
+    },
+    {
+      "index": 1,
+      "kind": "footpath_side",
+      "street_name": "Island Lane",
+      "side": "left",
+      "facing": "north",
+      "designation": "ordinary",
+      "designation_basis": "per_way_match",
+      "osm_way_ids": [
+        107
+      ],
+      "length_m": 50.0,
+      "evidence_m": {
+        "observed_m": 50.0,
+        "uncertain_m": 0.0,
+        "unknown_m": 0.0
+      },
+      "imagery_age_m": {
+        "within_3y_m": 50.0,
+        "older_than_3y_m": 0.0,
+        "undated_m": 0.0,
+        "no_observation_m": 0.0
+      },
+      "observations": 4,
+      "flagged_uncertain": 0,
+      "known_problems": [],
+      "grade": {
+        "max_pct": null,
+        "gentle_m": 0.0,
+        "moderate_m": 0.0,
+        "steep_m": 0.0,
+        "no_data_m": 50.0
+      },
+      "imagery_months": {
+        "from": "2024-03",
+        "to": "2024-03"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.2005417,
+            -33.8972661
+          ],
+          [
+            151.2010835,
+            -33.8972661
+          ]
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "kind": "crossing",
+      "crossed_street": "Island Lane",
+      "at": [
+        151.2010835,
+        -33.897302
+      ],
+      "length_m": null,
+      "evidence": "unverified",
+      "nearby_observations": {
+        "kerb_ramp_present": 0,
+        "kerb_ramp_absent": 0,
+        "kerb_ramp_raised_lip_or_step": 0,
+        "crossing_unmodified_kerb": 0,
+        "crossing_steps": 0,
+        "crossing_level_or_ramp": 0
+      },
+      "mapped": null,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          151.2010835,
+          -33.897302
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "kind": "footpath_side",
+      "street_name": "Island Lane",
+      "side": "right",
+      "facing": "south",
+      "designation": "ordinary",
+      "designation_basis": "per_way_match",
+      "osm_way_ids": [
+        107
+      ],
+      "length_m": 50.0,
+      "evidence_m": {
+        "observed_m": 50.0,
+        "uncertain_m": 0.0,
+        "unknown_m": 0.0
+      },
+      "imagery_age_m": {
+        "within_3y_m": 50.0,
+        "older_than_3y_m": 0.0,
+        "undated_m": 0.0,
+        "no_observation_m": 0.0
+      },
+      "observations": 4,
+      "flagged_uncertain": 0,
+      "known_problems": [],
+      "grade": {
+        "max_pct": null,
+        "gentle_m": 0.0,
+        "moderate_m": 0.0,
+        "steep_m": 0.0,
+        "no_data_m": 50.0
+      },
+      "imagery_months": {
+        "from": "2024-03",
+        "to": "2024-03"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.2010835,
+            -33.897338
+          ],
+          [
+            151.2005417,
+            -33.897338
+          ]
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "kind": "mapped_path",
+      "osm_way_ids": [
+        9001
+      ],
+      "highway": "footway",
+      "name": null,
+      "surface": "asphalt",
+      "width": null,
+      "incline": null,
+      "wheelchair": null,
+      "length_m": 178.6,
+      "evidence": "mapped",
+      "known_problems": [],
+      "grade": {
+        "max_pct": null,
+        "gentle_m": 0.0,
+        "moderate_m": 0.0,
+        "steep_m": 0.0,
+        "no_data_m": 178.6
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.2005417,
+            -33.897338
+          ],
+          [
+            151.2005417,
+            -33.897347
+          ],
+          [
+            151.2013002,
+            -33.8977517
+          ],
+          [
+            151.202102,
+            -33.8981744
+          ],
+          [
+            151.202167,
+            -33.8982014
+          ]
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "kind": "shared_surface_transition",
+      "crossed_street": "Mall",
+      "at": [
+        151.202167,
+        -33.8982014
+      ],
+      "length_m": null,
+      "evidence": "unverified",
+      "nearby_observations": {
+        "kerb_ramp_present": 0,
+        "kerb_ramp_absent": 0,
+        "kerb_ramp_raised_lip_or_step": 0,
+        "crossing_unmodified_kerb": 0,
+        "crossing_steps": 0,
+        "crossing_level_or_ramp": 0
+      },
+      "mapped": null,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          151.202167,
+          -33.8982014
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "kind": "footpath_side",
+      "street_name": "Mall",
+      "side": "left",
+      "facing": "west",
+      "designation": "designated_pedestrian",
+      "designation_basis": "per_way_match",
+      "osm_way_ids": [
+        106
+      ],
+      "length_m": 100.0,
+      "evidence_m": {
+        "observed_m": 100.0,
+        "uncertain_m": 0.0,
+        "unknown_m": 0.0
+      },
+      "imagery_age_m": {
+        "within_3y_m": 100.0,
+        "older_than_3y_m": 0.0,
+        "undated_m": 0.0,
+        "no_observation_m": 0.0
+      },
+      "observations": 7,
+      "flagged_uncertain": 0,
+      "known_problems": [],
+      "grade": {
+        "max_pct": null,
+        "gentle_m": 0.0,
+        "moderate_m": 0.0,
+        "steep_m": 0.0,
+        "no_data_m": 100.0
+      },
+      "imagery_months": {
+        "from": "2024-03",
+        "to": "2024-03"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.2021236,
+            -33.8982014
+          ],
+          [
+            151.2021236,
+            -33.8991007
+          ]
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "kind": "footpath_side",
+      "street_name": "Side Street",
+      "side": "left",
+      "facing": "west",
+      "designation": "ordinary",
+      "designation_basis": "per_way_match",
+      "osm_way_ids": [
+        103
+      ],
+      "length_m": 100.0,
+      "evidence_m": {
+        "observed_m": 100.0,
+        "uncertain_m": 0.0,
+        "unknown_m": 0.0
+      },
+      "imagery_age_m": {
+        "within_3y_m": 100.0,
+        "older_than_3y_m": 0.0,
+        "undated_m": 0.0,
+        "no_observation_m": 0.0
+      },
+      "observations": 7,
+      "flagged_uncertain": 0,
+      "known_problems": [],
+      "grade": {
+        "max_pct": 10.0,
+        "gentle_m": 0.0,
+        "moderate_m": 0.0,
+        "steep_m": 100.0,
+        "no_data_m": 0.0
+      },
+      "imagery_months": {
+        "from": "2024-03",
+        "to": "2024-03"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.2021236,
+            -33.8991007
+          ],
+          [
+            151.2021236,
+            -33.9
+          ]
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "kind": "crossing",
+      "crossed_street": "Main Street",
+      "at": [
+        151.202167,
+        -33.9
+      ],
+      "length_m": null,
+      "evidence": "unverified",
+      "nearby_observations": {
+        "kerb_ramp_present": 1,
+        "kerb_ramp_absent": 0,
+        "kerb_ramp_raised_lip_or_step": 0,
+        "crossing_unmodified_kerb": 0,
+        "crossing_steps": 0,
+        "crossing_level_or_ramp": 0
+      },
+      "mapped": null,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          151.202167,
+          -33.9
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "kind": "footpath_side",
+      "street_name": "Main Street",
+      "side": "right",
+      "facing": "south",
+      "designation": "ordinary",
+      "designation_basis": "per_way_match",
+      "osm_way_ids": [
+        101
+      ],
+      "length_m": 50.0,
+      "evidence_m": {
+        "observed_m": 50.0,
+        "uncertain_m": 0.0,
+        "unknown_m": 0.0
+      },
+      "imagery_age_m": {
+        "within_3y_m": 50.0,
+        "older_than_3y_m": 0.0,
+        "undated_m": 0.0,
+        "no_observation_m": 0.0
+      },
+      "observations": 4,
+      "flagged_uncertain": 0,
+      "known_problems": [],
+      "grade": {
+        "max_pct": null,
+        "gentle_m": 0.0,
+        "moderate_m": 0.0,
+        "steep_m": 0.0,
+        "no_data_m": 50.0
+      },
+      "imagery_months": {
+        "from": "2024-03",
+        "to": "2024-03"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.202167,
+            -33.900036
+          ],
+          [
+            151.2016252,
+            -33.900036
+          ]
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "kind": "endpoint_gap",
+      "which": "destination",
+      "length_m": 2.0,
+      "evidence": "not_assessed",
+      "matching": "nearest_side",
+      "crossed_streets": [],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.2016252,
+            -33.900054
+          ],
+          [
+            151.2016252,
+            -33.900036
+          ]
+        ]
+      }
+    }
+  ],
+  "geometry": {
+    "type": "LineString",
+    "coordinates": [
+      [
+        151.2005417,
+        -33.8972661
+      ],
+      [
+        151.2010835,
+        -33.8972661
+      ],
+      [
+        151.2010835,
+        -33.897338
+      ],
+      [
+        151.2005417,
+        -33.897338
+      ],
+      [
+        151.2005417,
+        -33.897347
+      ],
+      [
+        151.2013002,
+        -33.8977517
+      ],
+      [
+        151.202102,
+        -33.8981744
+      ],
+      [
+        151.202167,
+        -33.8982014
+      ],
+      [
+        151.2021236,
+        -33.8982014
+      ],
+      [
+        151.2021236,
+        -33.8991007
+      ],
+      [
+        151.2021236,
+        -33.9
+      ],
+      [
+        151.202167,
+        -33.900036
+      ],
+      [
+        151.2016252,
+        -33.900036
+      ]
+    ]
+  },
+  "display_offset_m": 4.0,
+  "limits": [
+    "preview_only",
+    "crossings_inferred_at_junctions",
+    "camera_position_not_feature_position",
+    "width_not_measured",
+    "slope_categorical_only",
+    "imagery_age",
+    "endpoint_gap_not_assessed",
+    "osm_paths_mapped_not_surveyed",
+    "grade_from_elevation_model"
+  ]
+}

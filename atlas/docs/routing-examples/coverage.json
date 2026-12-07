@@ -7,7 +7,7 @@
     "fingerprint": "ffffffffffff"
   },
   "snapshot": {
-    "graph_version": "r1-9cbb31d9e384",
+    "graph_version": "r1-65cc0f9efb88",
     "content_sha256": "bda4d084f9d1",
     "designations_sha256": "fbcf06f2e51a",
     "loaded_at": "2026-11-05T10:00:00Z",
@@ -78,6 +78,21 @@
     "corners": 24,
     "crossings": 10,
     "shared_surface_transitions": 2,
+    "mapped_paths": {
+      "available": false,
+      "pieces": 0,
+      "m": 0,
+      "eligible_m": 0
+    },
+    "grades": {
+      "available": false,
+      "street_m": {
+        "gentle_m": 0.0,
+        "moderate_m": 0.0,
+        "steep_m": 0.0,
+        "no_data_m": 900.0
+      }
+    },
     "connectors": 0,
     "connector_m": 0,
     "eligible_components": 3,
@@ -101,7 +116,7 @@
     }
   },
   "policy": {
-    "version": "manual_chair_v1",
+    "version": "manual_chair_v2",
     "all_routes": "unverified_preview",
     "navigation_allowed": false,
     "settled": {
@@ -114,7 +129,10 @@
       "flagged_observation": "uncertain; excludes only for fixed barriers and steps",
       "missing_fact": "unknown",
       "steep_slope": "eligible_with_prominent_warning",
-      "slope_cost": "none",
+      "slope_cost": "survey slope tags: none; elevation-model grades: steep x2, moderate x1.15",
+      "through_known_problems": "only when no other route exists; every excluded stretch is marked",
+      "osm_paths": "mapped evidence, never observed; cost as unknown footpath",
+      "osm_contradicts_absent_footpath": "eligible at x3 cost with a prominent warning",
       "imagery_age": "reported_separately",
       "crossings_and_connectors": "always_unverified",
       "designated_pedestrian_or_shared_street": "missing_footpath_allowed_when_per_way_designation_covers_piece"
@@ -135,7 +153,27 @@
       "connector_multiplier": 1.5,
       "crossing_penalty_m": 30.0,
       "shared_transition_penalty_m": 10.0,
-      "gap_weight": 3.0
+      "gap_weight": 3.0,
+      "relaxed_fallback": true,
+      "relaxed_absent_multiplier": 8.0,
+      "relaxed_barrier_multiplier": 20.0,
+      "relaxed_crossing_penalty_m": 300.0,
+      "mapped_multiplier": 1.5,
+      "mapped_unpaved_multiplier": 2.5,
+      "mapped_match_penalty_m": 20.0,
+      "mapped_attach_m": 18.0,
+      "osm_crossing_reach_m": 25.0,
+      "osm_crossing_arm_m": 6.0,
+      "mapped_raised_kerb_penalty_m": 60.0,
+      "mapped_accessible_crossing_penalty_m": 20.0,
+      "sidewalk_match_m": 15.0,
+      "contradicted_absent_multiplier": 3.0,
+      "grade_window_m": 30.0,
+      "moderate_grade_pct": 5.0,
+      "steep_grade_pct": 8.33,
+      "max_plausible_grade_pct": 20.0,
+      "moderate_grade_multiplier": 1.15,
+      "steep_grade_multiplier": 2.0
     }
   },
   "limits": [

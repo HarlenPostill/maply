@@ -1,0 +1,310 @@
+{
+  "api_version": "maply-route-preview/1",
+  "status": "unverified_preview",
+  "navigation_allowed": false,
+  "plan_tier": "through_known_problems",
+  "release": {
+    "id": 1,
+    "published_at": "2026-11-04T11:47:49Z",
+    "schema_version": "maply-accessibility/1",
+    "fingerprint": "ffffffffffff"
+  },
+  "graph_version": "r1-37126b86d835",
+  "policy_version": "manual_chair_v2",
+  "as_of_date": "2026-11-05",
+  "endpoints": {
+    "origin": {
+      "requested": [
+        151.202232,
+        -33.898651
+      ],
+      "matched": [
+        151.2022103,
+        -33.898651
+      ],
+      "gap_m": 2.0,
+      "street_name": "Mall",
+      "side": "right",
+      "facing": "east",
+      "side_ambiguous": false,
+      "matching": "nearest_side",
+      "crossed_streets": []
+    },
+    "destination": {
+      "requested": [
+        151.202232,
+        -33.8982913
+      ],
+      "matched": [
+        151.2022103,
+        -33.8982913
+      ],
+      "gap_m": 2.0,
+      "street_name": "Mall",
+      "side": "right",
+      "facing": "east",
+      "side_ambiguous": false,
+      "matching": "nearest_side",
+      "crossed_streets": []
+    }
+  },
+  "summary": {
+    "route_m": 40.0,
+    "street_m": 40.0,
+    "connector_m": 0.0,
+    "mapped_path_m": 0.0,
+    "known_problem_m": 40.0,
+    "grade_m": null,
+    "grade_source": null,
+    "endpoint_gap_m": 4.0,
+    "evidence_m": {
+      "observed_m": 40.0,
+      "uncertain_m": 0.0,
+      "unknown_m": 0.0
+    },
+    "designation_m": {
+      "ordinary_m": 0.0,
+      "designated_pedestrian_m": 0.0,
+      "designated_shared_m": 0.0,
+      "ambiguous_m": 40.0
+    },
+    "imagery_age_m": {
+      "within_3y_m": 40.0,
+      "older_than_3y_m": 0.0,
+      "undated_m": 0.0,
+      "no_observation_m": 0.0
+    },
+    "imagery_months": {
+      "from": "2024-03",
+      "to": "2024-03"
+    },
+    "crossings": {
+      "count": 0,
+      "shared_surface_transitions": 0
+    },
+    "connectors": {
+      "count": 0
+    },
+    "observations": {
+      "count": 4,
+      "flagged_uncertain": 0
+    }
+  },
+  "slope_observations": {
+    "unit": "feature_observations",
+    "footpath": {
+      "longitudinal": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "cross": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      }
+    },
+    "driveway": {
+      "longitudinal": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "cross": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      }
+    },
+    "kerb_ramp": {
+      "slope": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "longitudinal": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "cross": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      }
+    },
+    "crossing": {
+      "longitudinal": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      },
+      "cross": {
+        "apparently_level": 0,
+        "gentle": 0,
+        "moderate": 0,
+        "steep": 0
+      }
+    },
+    "observations_without_slope": 4
+  },
+  "width": {
+    "status": "not_measured"
+  },
+  "warnings": [
+    {
+      "code": "endpoint_gap_not_assessed",
+      "severity": "info",
+      "leg": 0,
+      "at": [
+        151.202232,
+        -33.898651
+      ],
+      "observed_on": null,
+      "message": "The 2 m between the origin and the footpath is not assessed."
+    },
+    {
+      "code": "route_uses_excluded_footpath",
+      "severity": "prominent",
+      "leg": 1,
+      "at": null,
+      "observed_on": null,
+      "message": "Survey data shows no footpath here. No route avoids it, so this preview goes this way. Treat this part as likely impassable until someone checks it."
+    },
+    {
+      "code": "endpoint_gap_not_assessed",
+      "severity": "info",
+      "leg": 2,
+      "at": [
+        151.202232,
+        -33.8982913
+      ],
+      "observed_on": null,
+      "message": "The 2 m between the destination and the footpath is not assessed."
+    }
+  ],
+  "warnings_truncated": false,
+  "legs": [
+    {
+      "index": 0,
+      "kind": "endpoint_gap",
+      "which": "origin",
+      "length_m": 2.0,
+      "evidence": "not_assessed",
+      "matching": "nearest_side",
+      "crossed_streets": [],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.202232,
+            -33.898651
+          ],
+          [
+            151.2022103,
+            -33.898651
+          ]
+        ]
+      }
+    },
+    {
+      "index": 1,
+      "kind": "footpath_side",
+      "street_name": "Mall",
+      "side": "right",
+      "facing": "east",
+      "designation": "ambiguous",
+      "designation_basis": "unmatched_samples",
+      "osm_way_ids": [],
+      "length_m": 40.0,
+      "evidence_m": {
+        "observed_m": 40.0,
+        "uncertain_m": 0.0,
+        "unknown_m": 0.0
+      },
+      "imagery_age_m": {
+        "within_3y_m": 40.0,
+        "older_than_3y_m": 0.0,
+        "undated_m": 0.0,
+        "no_observation_m": 0.0
+      },
+      "observations": 4,
+      "flagged_uncertain": 0,
+      "known_problems": [
+        "footpath_absent"
+      ],
+      "grade": null,
+      "imagery_months": {
+        "from": "2024-03",
+        "to": "2024-03"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.2022103,
+            -33.898651
+          ],
+          [
+            151.2022103,
+            -33.8982913
+          ]
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "kind": "endpoint_gap",
+      "which": "destination",
+      "length_m": 2.0,
+      "evidence": "not_assessed",
+      "matching": "nearest_side",
+      "crossed_streets": [],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            151.202232,
+            -33.8982913
+          ],
+          [
+            151.2022103,
+            -33.8982913
+          ]
+        ]
+      }
+    }
+  ],
+  "geometry": {
+    "type": "LineString",
+    "coordinates": [
+      [
+        151.2022103,
+        -33.898651
+      ],
+      [
+        151.2022103,
+        -33.8982913
+      ]
+    ]
+  },
+  "display_offset_m": 4.0,
+  "limits": [
+    "preview_only",
+    "crossings_inferred_at_junctions",
+    "camera_position_not_feature_position",
+    "width_not_measured",
+    "slope_categorical_only",
+    "imagery_age",
+    "endpoint_gap_not_assessed",
+    "through_known_problems"
+  ]
+}

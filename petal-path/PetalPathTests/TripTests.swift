@@ -1,5 +1,6 @@
 import XCTest
 import MapKit
+import simd
 @testable import PetalPath
 
 // MARK: Stubs
@@ -165,8 +166,10 @@ final class TripPlannerTests: XCTestCase {
         planner = TripPlanner(search: search, client: client, debounce: .milliseconds(30), now: { t0 })
     }
 
-    private func snap(following: Bool = true, fix f: LocationFix? = fix(), character: GeoCoordinate = quay, simulated: Bool = false) -> TripLocationSnapshot {
-        TripLocationSnapshot(followingDevice: following, deviceFix: f, character: character, characterSimulated: simulated)
+    private func snap(following: Bool = true, fix f: LocationFix? = fix(), character: GeoCoordinate = quay, simulated: Bool = false,
+                      permitted: Bool = false) -> TripLocationSnapshot {
+        TripLocationSnapshot(followingDevice: following, deviceFix: f, character: character, characterSimulated: simulated,
+                             locationPermitted: permitted)
     }
 
     private func previewArrived() -> Bool { if case .preview = planner.phase { true } else { false } }
@@ -226,6 +229,50 @@ final class TripPlannerTests: XCTestCase {
         XCTAssertEqual(g.first?.severity, .prominent)
     }
 
+    func testTheGameMapShowsTheDestinationThenThePreviewAndEndTripClearsBoth() async {
+        let s = snap()
+        planner.open(with: s)
+        XCTAssertNil(planner.gameRoute)
+        planner.set(destination, for: .destination)
+        XCTAssertEqual(planner.gameRoute?.destination, townHall)
+        XCTAssertEqual(planner.gameRoute?.line, [])
+        client.result = .success(plan())
+        planner.plan(s)
+        await waitUntil(previewArrived)
+        XCTAssertEqual(planner.gameRoute?.line, plan().legs.flatMap(\.coordinates))
+
+        planner.endTrip()
+        XCTAssertNil(planner.gameRoute)
+        XCTAssertNil(planner.destination)
+        XCTAssertFalse(planner.isOpen)
+        XCTAssertEqual(planner.phase, .choosing)
+        XCTAssertEqual(planner.originChoice, .myLocation)          // the start choice stays
+    }
+
+    func testRouteOverlayMeshStaysOnShortGroundEdgesAndCountsMetresAlong() {
+        let a = GeoCoordinate(latitude: -33.8619, longitude: 151.2107)
+        let b = GeoCoordinate(latitude: -33.8700, longitude: 151.2107)          // about 900 m south
+        let mesh = RouteOverlay.mesh(GameRoute(line: [a, b], destination: b, name: "B"))
+        XCTAssertFalse(mesh.indices.isEmpty)
+        XCTAssertTrue(mesh.indices.allSatisfy { Int($0) < mesh.vertices.count })
+        let fill = mesh.vertices.filter { $0.kind == GroundKind.route }
+        XCTAssertEqual(fill.map(\.u).max() ?? 0, Float(a.distance(to: b)), accuracy: 10)
+        XCTAssertTrue(mesh.vertices.contains { $0.kind == GroundKind.destination })
+        // The bent world needs ground triangles no longer than 48 m.
+        for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+            let p = (0..<3).map { SIMD2(mesh.vertices[Int(mesh.indices[t + $0])].x, mesh.vertices[Int(mesh.indices[t + $0])].z) }
+            let longest = max(simd_distance(p[0], p[1]), simd_distance(p[1], p[2]), simd_distance(p[2], p[0]))
+            XCTAssertLessThanOrEqual(longest * Float(Mercator.groundScale(latitude: a.latitude)), 48)
+        }
+    }
+
+    func testADestinationAloneIsStillMarkedOnTheGameMap() {
+        let d = GeoCoordinate(latitude: -33.87, longitude: 151.21)
+        let mesh = RouteOverlay.mesh(GameRoute(line: [], destination: d, name: "D"))
+        XCTAssertTrue(mesh.vertices.allSatisfy { $0.kind == GroundKind.destination })
+        XCTAssertFalse(mesh.indices.isEmpty)
+    }
+
     func testAFixThatGoesStaleIsCheckedAgainAndNeverSent() {
         planner.open(with: snap())
         planner.set(destination, for: .destination)
@@ -234,13 +281,16 @@ final class TripPlannerTests: XCTestCase {
         XCTAssertTrue(client.requests.isEmpty)
     }
 
-    func testADestinationOutsideTheSurveyedAreaIsNotSent() async throws {
+    func testADestinationOutsideTheSurveyedAreaIsNotSentAndFallsBack() async throws {
         client.coverageResult = try RoutePreviewDecoding.coverage(example("coverage.json"))
         planner.open(with: snap())
         await waitUntil { self.planner.coverage != nil }
         planner.set(destination, for: .destination)         // Town Hall is outside the synthetic test town
         planner.plan(snap())
-        XCTAssertEqual(planner.phase, .failed(.outsideCoverage(.origin)))
+        await waitUntil { if case .fallback = self.planner.phase { true } else { false } }
+        guard case .fallback(let f) = planner.phase else { return XCTFail("\(planner.phase)") }
+        XCTAssertEqual(f.reason, .outsideCoverage(.origin))
+        XCTAssertEqual(f.tier, .straightLine, "no walking directions in this planner")
         XCTAssertTrue(client.requests.isEmpty)
     }
 
@@ -336,8 +386,69 @@ final class TripPlannerTests: XCTestCase {
         XCTAssertFalse(planner.previewStartChanged(snap()))
         XCTAssertFalse(planner.previewStartChanged(snap(fix: fix(GeoCoordinate(latitude: quay.latitude + 0.0001, longitude: quay.longitude)))), "10 m of jitter")
         XCTAssertTrue(planner.previewStartChanged(snap(fix: fix(townHall))), "moved well away")
-        XCTAssertTrue(planner.previewStartChanged(snap(fix: fix(age: 45))), "start no longer available")
+        XCTAssertFalse(planner.previewStartChanged(snap(fix: fix(age: 45))), "an old reading of the same place is not a change")
+        XCTAssertFalse(planner.previewStartChanged(snap(fix: nil)), "waiting for a reading is not a change")
+        XCTAssertTrue(planner.previewStartChanged(snap(fix: fix(townHall, age: 45))), "an old reading that moved is")
+        XCTAssertFalse(planner.previewStartChanged(snap(fix: fix(GeoCoordinate(latitude: quay.latitude + 0.0003, longitude: quay.longitude), accuracy: 60))),
+                       "a rough reading within its own accuracy is not a move")
+        XCTAssertTrue(planner.previewStartChanged(snap(following: false, fix: nil, simulated: true)), "location turned off")
         XCTAssertEqual(planner.plannedOrigin?.source, .device(accuracy: 8), "the preview keeps the start it was planned from")
+        XCTAssertEqual(planner.displayOrigin(snap(fix: fix(age: 45)))?.coordinate, quay, "the pin stays while the reading is old")
+    }
+
+    func testPermittedLocationIsTheDefaultStartWhateverTheGameIsDoing() {
+        // The game walks the joystick character, but the app may use location: start from the device.
+        let joystick = snap(following: false, fix: fix(), simulated: true, permitted: true)
+        planner.open(with: joystick)
+        XCTAssertEqual(planner.originChoice, .myLocation)
+        XCTAssertTrue(planner.characterAvailable(joystick), "the character can still be chosen by hand")
+        XCTAssertEqual(planner.originEndpoint(joystick)?.source, .device(accuracy: 8))
+    }
+
+    func testPermittedButStillFindingNeverFallsBackToTheCharacter() {
+        let finding = snap(following: false, fix: nil, simulated: true, permitted: true)
+        planner.open(with: finding)
+        XCTAssertNil(planner.originChoice)
+        planner.positionsChanged(snap(following: false, fix: fix(), simulated: true, permitted: true))
+        XCTAssertEqual(planner.originChoice, .myLocation)
+    }
+
+    func testWithoutPermissionTheCharacterIsTheDefaultAndMyLocationWaitsForPermission() {
+        let noPermission = snap(following: false, fix: nil, simulated: true)
+        planner.open(with: noPermission)
+        XCTAssertEqual(planner.originChoice, .character)
+        XCTAssertTrue(planner.chooseMyLocation(noPermission), "asks for permission")
+        XCTAssertTrue(planner.wantsMyLocation)
+        XCTAssertEqual(planner.originChoice, .character, "nothing changes until permission is given")
+        planner.positionsChanged(snap(following: false, fix: nil, simulated: true, permitted: true))
+        XCTAssertEqual(planner.originChoice, .myLocation, "chosen once allowed, while it finds a fix")
+        XCTAssertFalse(planner.wantsMyLocation)
+        XCTAssertFalse(planner.canPlan(snap(following: false, fix: nil, simulated: true, permitted: true)))
+    }
+
+    func testChoosingMyLocationWhileFindingKeepsItWaiting() {
+        let finding = snap(following: false, fix: nil, simulated: true, permitted: true)
+        planner.open(with: snap(following: false, fix: nil, simulated: true))
+        XCTAssertFalse(planner.chooseMyLocation(finding))
+        XCTAssertEqual(planner.originChoice, .myLocation)
+        planner.chooseOrigin(.character, finding)
+        XCTAssertEqual(planner.originChoice, .character)
+        XCTAssertFalse(planner.wantsMyLocation)
+    }
+
+    func testPlanningCanBeCancelled() async {
+        let gated = GatedClient(reply: plan())
+        planner = TripPlanner(search: search, client: gated, debounce: .milliseconds(30), now: { t0 })
+        planner.open(with: snap())
+        planner.set(destination, for: .destination)
+        planner.plan(snap())
+        await waitUntil { !gated.gates.isEmpty }
+        planner.cancelPlanning()
+        XCTAssertEqual(planner.phase, .choosing)
+        gated.release()
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(planner.phase, .choosing, "a cancelled request's reply is dropped")
+        XCTAssertEqual(planner.destination, destination)
     }
 
     func testALatePlanReplyAfterTheTripChangedIsDropped() async {
@@ -386,6 +497,28 @@ final class TripPlannerTests: XCTestCase {
         planner.set(Place(name: "Central", address: nil, coordinate: GeoCoordinate(latitude: -33.883, longitude: 151.206)), for: .start)
         XCTAssertEqual(planner.originChoice, .place)
         XCTAssertEqual(planner.originEndpoint(snap())?.source, .searchedPlace)
+    }
+}
+
+// MARK: Destination resolution
+
+final class PlaceMatchTests: XCTestCase {
+    private func place(_ name: String) -> Place { Place(name: name, address: nil, coordinate: townHall) }
+
+    func testTheTappedNameWinsOverTheFirstAnswer() {
+        let s = PlaceSuggestion(title: "Town Hall", subtitle: "Sydney NSW 2000", completion: nil)
+        XCTAssertEqual(AppleMapsPlaceSearch.bestMatch(for: s, in: [place("Town Hall Stop"), place("Town Hall")])?.name, "Town Hall")
+        XCTAssertEqual(AppleMapsPlaceSearch.bestMatch(for: s, in: [place("Town Hall Stop"), place("Sydney Town Hall")])?.name, "Sydney Town Hall")
+        XCTAssertEqual(AppleMapsPlaceSearch.bestMatch(for: s, in: [place("town hall")])?.name, "town hall", "case doesn't matter")
+    }
+
+    func testAMismatchKeepsItsOwnNameRatherThanBorrowingTheTappedOne() {
+        let s = PlaceSuggestion(title: "Town Hall", subtitle: "", completion: nil)
+        let only = AppleMapsPlaceSearch.bestMatch(for: s, in: [place("Town Hall Stop")])
+        XCTAssertEqual(only?.name, "Town Hall Stop", "never shown as Town Hall while routing to the stop")
+        XCTAssertEqual(AppleMapsPlaceSearch.matchScore(s, only!), 1)
+        XCTAssertEqual(AppleMapsPlaceSearch.bestMatch(for: s, in: [place("Central"), place("Museum")])?.name, "Central", "ties keep Apple's order")
+        XCTAssertNil(AppleMapsPlaceSearch.bestMatch(for: s, in: []))
     }
 }
 
@@ -639,6 +772,321 @@ final class MaplyRouteServiceTests: XCTestCase {
     }
 }
 
+
+// MARK: Fallbacks, help map and health
+
+struct StubWalking: WalkingDirections {
+    var route: WalkingRoute?
+    func walkingRoute(from: GeoCoordinate, to: GeoCoordinate) async throws -> WalkingRoute {
+        guard let route else { throw WalkingDirectionsError.noRoute }
+        return route
+    }
+}
+
+/// Replies with headers, in order.
+final class HeaderTransport: HTTPTransport, @unchecked Sendable {
+    var replies: [(Data, Int, [String: String])]
+    var sent: [URLRequest] = []
+    init(_ replies: [(Data, Int, [String: String])]) { self.replies = replies }
+    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        sent.append(request)
+        let (d, s, h) = replies.removeFirst()
+        return (d, HTTPURLResponse(url: request.url!, statusCode: s, httpVersion: nil, headerFields: h)!)
+    }
+}
+
+@MainActor
+final class TripFallbackTests: XCTestCase {
+    private let destination = Place(name: "Town Hall", address: nil, coordinate: townHall)
+    private var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        defaults = UserDefaults(suiteName: "TripFallbackTests-\(UUID().uuidString)")!
+    }
+
+    private func planner(_ client: RoutePlanningClient, walking: WalkingDirections) -> TripPlanner {
+        TripPlanner(search: StubPlaceSearch(), client: client, walking: walking, helpMap: HelpMapList(defaults: defaults),
+                    debounce: .milliseconds(10), now: { t0 })
+    }
+    private let s = TripLocationSnapshot(followingDevice: true, deviceFix: fix(), character: quay, characterSimulated: false)
+
+    private func settle(_ p: TripPlanner) async { await waitUntil { p.phase != .planning } }
+
+    func testANoRouteAnswerFallsBackToAppleWalkingWithTheReason() async {
+        let client = RecordingClient()
+        client.result = .failure(NoRouteAnswer(error: .tooFarFromNetwork(.destination, maxMetres: 250), straightLineMetres: 1234))
+        let walk = WalkingRoute(coordinates: [quay, GeoCoordinate(latitude: -33.866, longitude: 151.208), townHall],
+                                distanceMetres: 1600, expectedTravelTime: 1200)
+        let p = planner(client, walking: StubWalking(route: walk))
+        p.open(with: s); p.set(destination, for: .destination); p.plan(s)
+        await settle(p)
+        guard case .fallback(let f) = p.phase else { return XCTFail("\(p.phase)") }
+        XCTAssertEqual(f.tier, .standardWalking)
+        XCTAssertEqual(f.line, walk.coordinates)
+        XCTAssertEqual(f.distanceMetres, 1600)
+        XCTAssertEqual(f.straightLineMetres, 1234, "the service's straight line is used when sent")
+        XCTAssertEqual(f.reason, .tooFarFromNetwork(.destination, maxMetres: 250))
+        XCTAssertEqual(f.gap, townHall, "the end the service named is the gap")
+        XCTAssertEqual(p.gameRoute?.line, [], "Apple's line is never painted in the game")
+        XCTAssertTrue(TripCopy.fallbackDetail(f).contains("isn't checked for wheelchairs"))
+    }
+
+    func testWhenAppleMapsFailsTooTheStraightLineIsShown() async {
+        let client = RecordingClient()
+        client.result = .failure(RoutePlanningError.noRoute(.disconnected, originIsolated: false, destinationIsolated: false))
+        let p = planner(client, walking: StubWalking(route: nil))
+        p.open(with: s); p.set(destination, for: .destination); p.plan(s)
+        await settle(p)
+        guard case .fallback(let f) = p.phase else { return XCTFail("\(p.phase)") }
+        XCTAssertEqual(f.tier, .straightLine)
+        XCTAssertEqual(f.line, [quay, townHall])
+        XCTAssertEqual(f.distanceMetres, quay.distance(to: townHall), accuracy: 0.5)
+        XCTAssertNil(f.gapEnd, "both ends in the network: the midpoint is the gap")
+        XCTAssertEqual(f.gap.latitude, (quay.latitude + townHall.latitude) / 2, accuracy: 1e-9)
+        XCTAssertTrue(TripCopy.fallbackDetail(f).contains(TripCopy.distance(f.straightLineMetres)))
+    }
+
+    func testServiceTroubleKeepsItsRetryAndNeverFallsBack() async {
+        for e: RoutePlanningError in [.unavailable, .busy, .serviceError, .timedOut, .loading] {
+            let client = RecordingClient(); client.result = .failure(e)
+            let p = planner(client, walking: StubWalking(route: WalkingRoute(coordinates: [quay, townHall], distanceMetres: 1, expectedTravelTime: nil)))
+            p.open(with: s); p.set(destination, for: .destination); p.plan(s)
+            await settle(p)
+            XCTAssertEqual(p.phase, .failed(e))
+            XCTAssertTrue(TripCopy.canRetry(e))
+        }
+    }
+
+    func testTheServiceThrowsANoRouteAnswerWithTheStraightLine() async {
+        let body = #"{"api_version":"maply-route-preview/1","error":{"code":"no_route","message":"x","details":{"reason":"disconnected","origin_in_main_network":true,"destination_in_main_network":false,"straight_line_m":812.5}}}"#
+        let t = ScriptedTransport([{ (Data(body.utf8), 404) }])
+        let r = RoutePlanRequest(origin: TripEndpoint(coordinate: quay, label: "A", source: .searchedPlace),
+                                 destination: TripEndpoint(coordinate: townHall, label: "B", source: .searchedPlace))
+        do { _ = try await MaplyRouteService(baseURL: URL(string: "http://127.0.0.1:8765")!, transport: t).plan(r); XCTFail() }
+        catch {
+            XCTAssertEqual(error as? NoRouteAnswer, NoRouteAnswer(error: .noRoute(.disconnected, originIsolated: false, destinationIsolated: true),
+                                                                  straightLineMetres: 812.5))
+        }
+        XCTAssertNil(RoutePreviewDecoding.straightLineMetres(Data(#"{"error":{"code":"no_route","details":{}}}"#.utf8)), "older services omit it")
+    }
+
+    func testHelpMapGapsPersistDeduplicateAndOpenAsDestinations() async {
+        let client = RecordingClient()
+        client.result = .failure(NoRouteAnswer(error: .outsideCoverage(.destination), straightLineMetres: nil))
+        let p = planner(client, walking: StubWalking(route: nil))
+        p.open(with: s); p.set(destination, for: .destination); p.plan(s)
+        await settle(p)
+        XCTAssertFalse(p.gapSaved)
+        p.saveGap(); p.saveGap()
+        XCTAssertTrue(p.gapSaved)
+        XCTAssertEqual(p.helpMap.gaps.count, 1, "saving twice keeps one")
+        XCTAssertEqual(p.helpMap.gaps.first?.name, TripCopy.gapNearDestination, "the app's own label, never the Apple Maps name")
+        let rounded = GeoCoordinate(latitude: HelpMapGap.rounded(townHall.latitude), longitude: HelpMapGap.rounded(townHall.longitude))
+        XCTAssertEqual(p.helpMap.gaps.first?.coordinate, rounded, "kept to about 11 m")
+        XCTAssertEqual(p.helpMap.gaps.first?.reason, TripCopy.gapReason(.outsideCoverage(.destination)))
+
+        let reloaded = HelpMapList(defaults: defaults)
+        XCTAssertEqual(reloaded.gaps, p.helpMap.gaps, "kept across launches")
+
+        p.endTrip()
+        p.openGap(reloaded.gaps[0], with: s)
+        XCTAssertEqual(p.destination?.coordinate, rounded)
+        XCTAssertTrue(p.isOpen)
+        reloaded.remove(reloaded.gaps[0].id)
+        XCTAssertTrue(HelpMapList(defaults: defaults).gaps.isEmpty)
+    }
+
+    func testHealthDecodesWithAndWithoutTheInstanceBlock() {
+        let full = #"{"status":"ready","api_version":"maply-route-preview/1","release_id":3,"graph_version":"r3-abc","instance":{"started_at":"2026-11-27T01:00:00Z","uptime_s":42.5,"startup_s":31.2,"snapshot_source":"file","loaded_at":"2026-11-27T01:00:31Z"}}"#
+        guard case .ready(let h) = RoutePreviewDecoding.health(status: 200, data: Data(full.utf8), retryAfter: nil) else { return XCTFail() }
+        XCTAssertEqual(h.releaseId, 3); XCTAssertEqual(h.graphVersion, "r3-abc")
+        XCTAssertEqual(h.instance, .init(startedAt: "2026-11-27T01:00:00Z", uptimeSeconds: 42.5, startupSeconds: 31.2,
+                                         snapshotSource: "file", loadedAt: "2026-11-27T01:00:31Z"))
+        let old = #"{"status":"ready","api_version":"maply-route-preview/1","release_id":1,"graph_version":"r1-x"}"#
+        guard case .ready(let o) = RoutePreviewDecoding.health(status: 200, data: Data(old.utf8), retryAfter: nil) else { return XCTFail() }
+        XCTAssertNil(o.instance)
+        let loading = #"{"api_version":"maply-route-preview/1","error":{"code":"data_unavailable","message":"x","details":{"reason":"loading"}}}"#
+        XCTAssertEqual(RoutePreviewDecoding.health(status: 503, data: Data(loading.utf8), retryAfter: "30"), .loading(retryAfter: 30))
+        XCTAssertEqual(RoutePreviewDecoding.health(status: 503, data: Data("<html>".utf8), retryAfter: nil), .other(status: 503))
+    }
+
+    func testWakingPollsWhileLoadingThenCallsAColdStart() async {
+        let loading = Data(#"{"api_version":"maply-route-preview/1","error":{"code":"data_unavailable","message":"x","details":{"reason":"loading"}}}"#.utf8)
+        let ready = Data(#"{"status":"ready","release_id":1,"graph_version":"r1-x","instance":{"uptime_s":7,"startup_s":5,"snapshot_source":"database"}}"#.utf8)
+        let t = HeaderTransport([(loading, 503, ["Retry-After": "30"]), (Data("<html>".utf8), 502, [:]), (ready, 200, [:])])
+        var now = t0
+        let waker = RouteServiceWaker(endpoint: .deployed(URL(string: "https://atlas.example.org")!), transport: t,
+                                      clock: { now }, sleep: { _ in now = now.addingTimeInterval(2) })
+        await waker.run()
+        guard case .awake(let r) = waker.state else { return XCTFail("\(waker.state)") }
+        XCTAssertEqual(r.attempts, 3)
+        XCTAssertEqual(r.elapsed, 4, accuracy: 0.01)
+        XCTAssertEqual(t.sent.map { $0.url!.path() }, ["/v1/health", "/v1/health", "/v1/health"])
+        XCTAssertTrue(t.sent.allSatisfy { $0.timeoutInterval <= 120 })
+        XCTAssertEqual(r.health.instance?.snapshotSource, "database")
+        XCTAssertTrue(RouteServiceWaker.verdict(elapsed: r.elapsed, uptime: 7).hasPrefix("Cold start: the service started 7.0 s"))
+        XCTAssertEqual(RouteServiceWaker.verdict(elapsed: 0.4, uptime: 600), "Already awake (up 10 min).")
+    }
+
+    func testWakingGivesUpAfter120Seconds() async {
+        let loading = Data(#"{"api_version":"maply-route-preview/1","error":{"code":"data_unavailable","message":"x","details":{"reason":"loading"}}}"#.utf8)
+        let t = HeaderTransport(Array(repeating: (loading, 503, [:]), count: 80))
+        var now = t0
+        let waker = RouteServiceWaker(endpoint: .local(URL(string: "http://127.0.0.1:8765")!), transport: t,
+                                      clock: { now }, sleep: { _ in now = now.addingTimeInterval(2) })
+        await waker.run()
+        guard case .failed(.timedOut, let elapsed, .some(503)) = waker.state else { return XCTFail("\(waker.state)") }
+        XCTAssertGreaterThanOrEqual(elapsed, 120)
+        XCTAssertEqual(t.sent.count, 60, "every 2 s for 120 s")
+    }
+
+    func testSampleOrNoServiceHasNothingToWake() async {
+        for e: RouteServiceConfiguration.Endpoint in [.sample, .none(.turnedOff), .none(.noDeployedURL)] {
+            let w = RouteServiceWaker(endpoint: e, transport: HeaderTransport([]))
+            XCTAssertNil(w.baseURL)
+            await w.run()
+            XCTAssertEqual(w.state, .idle)
+            XCTAssertTrue(RouteServiceWaker.describe(e).detail?.contains("nothing to wake") == true
+                          || RouteServiceWaker.describe(e).detail?.contains("no service to wake") == true)
+        }
+    }
+}
+
+final class RoutePreviewAdditionsTests: XCTestCase {
+    private func withAdditions() throws -> Data {
+        try tampered("route-preview.json") { o in
+            o["plan_tier"] = "through_known_problems"
+            var s = o["summary"] as! [String: Any]
+            s["mapped_path_m"] = 40.0; s["known_problem_m"] = 25.0
+            s["grade_m"] = ["gentle_m": 100.0, "moderate_m": 30.0, "steep_m": 10.0, "no_data_m": 30.0]
+            s["grade_source"] = ["name": "NSW 5 m DEM", "approximate": true]
+            o["summary"] = s
+            var legs = o["legs"] as! [[String: Any]]
+            legs[1]["known_problems"] = ["footpath_absent"]
+            legs[1]["grade"] = ["max_pct": 9.4, "gentle_m": 40.0, "moderate_m": 20.0, "steep_m": 10.0, "no_data_m": 0.0]
+            legs[2]["mapped"] = ["source": "openstreetmap", "osm_node_id": 99, "crossing": "traffic_signals", "kerb": "lowered",
+                                 "tactile_paving": "yes", "signals": true]
+            legs.insert(["index": 10, "kind": "mapped_path", "osm_way_ids": [123, 456], "highway": "footway", "name": "Park Walk",
+                         "surface": "paving_stones", "width": NSNull(), "incline": NSNull(), "wheelchair": "no", "length_m": 40.0,
+                         "evidence": "mapped", "grade": NSNull(), "known_problems": ["mapped_wheelchair_no"],
+                         "geometry": ["type": "LineString", "coordinates": [[151.2014, -33.8998], [151.2018, -33.8997]]]], at: 4)
+            o["legs"] = legs
+            var w = o["warnings"] as! [[String: Any]]
+            w.append(["code": "mapped_steps", "severity": "prominent", "leg": 10, "at": NSNull(), "observed_on": NSNull(), "message": "Steps are mapped here."])
+            w.append(["code": "a_future_code", "severity": "info", "leg": NSNull(), "at": NSNull(), "observed_on": NSNull(), "message": "Something new."])
+            o["warnings"] = w
+            var l = o["limits"] as! [String]
+            l += ["osm_paths_mapped_not_surveyed", "grade_from_elevation_model", "through_known_problems"]
+            o["limits"] = l
+        }
+    }
+
+    /// The server's own generated payloads for each new tier decode with nothing skipped.
+    func testServerGeneratedTierExamplesDecode() throws {
+        let mapped = try RoutePreviewDecoding.plan(example("route-preview-mapped.json"))
+        XCTAssertEqual(mapped.tier, .mappedPaths)
+        XCTAssertEqual(mapped.unreadItems, 0)
+        XCTAssertGreaterThan(mapped.mappedPathMetres, 100)
+        let path = try XCTUnwrap(mapped.legs.first { $0.kind == .mappedPath })
+        XCTAssertEqual(path.mappedTags?.osmWayIds, [9001])
+        XCTAssertEqual(path.mappedTags?.surface, "asphalt")
+        XCTAssertEqual(mapped.grade?.steep, 100)
+        XCTAssertEqual(mapped.gradeSource?.approximate, true)
+        XCTAssertTrue(mapped.warnings.contains { $0.code == "steep_grade_mapped" })
+
+        let crossing = try RoutePreviewDecoding.plan(example("route-preview-crossing.json"))
+        XCTAssertEqual(crossing.unreadItems, 0)
+        let c = try XCTUnwrap(crossing.legs.first { $0.kind == .crossing })
+        XCTAssertEqual(c.mapped, MappedCrossing(osmNodeId: 12, crossing: "traffic_signals", kerb: "lowered", tactilePaving: nil, signals: true))
+
+        let problems = try RoutePreviewDecoding.plan(example("route-preview-known-problems.json"))
+        XCTAssertEqual(problems.tier, .throughKnownProblems)
+        XCTAssertEqual(problems.unreadItems, 0)
+        XCTAssertEqual(problems.knownProblemMetres, 40)
+        XCTAssertTrue(problems.legs.contains { $0.knownProblems == ["footpath_absent"] })
+    }
+
+    func testTheAdditionsDecode() throws {
+        let p = try RoutePreviewDecoding.plan(withAdditions())
+        XCTAssertEqual(p.tier, .throughKnownProblems)
+        XCTAssertEqual(p.mappedPathMetres, 40); XCTAssertEqual(p.knownProblemMetres, 25)
+        XCTAssertEqual(p.grade, GradeMetres(gentle: 100, moderate: 30, steep: 10, noData: 30))
+        XCTAssertEqual(p.gradeSource, GradeSource(name: "NSW 5 m DEM", approximate: true))
+        XCTAssertEqual(p.legs[1].knownProblems, ["footpath_absent"])
+        XCTAssertEqual(p.legs[1].grade?.maxPercent, 9.4)
+        XCTAssertEqual(p.legs[2].mapped, MappedCrossing(osmNodeId: 99, crossing: "traffic_signals", kerb: "lowered", tactilePaving: "yes", signals: true))
+        let m = try XCTUnwrap(p.legs.first { $0.kind == .mappedPath })
+        XCTAssertEqual(m.mappedTags, MappedPathTags(osmWayIds: [123, 456], highway: "footway", name: "Park Walk", surface: "paving_stones",
+                                                   width: nil, incline: nil, wheelchair: "no"))
+        XCTAssertEqual(m.coordinates.count, 2)
+        XCTAssertTrue(m.hasKnownProblem)
+        XCTAssertEqual(TripCopy.legTitle(m), "Park Walk: mapped path (OpenStreetMap), not surveyed")
+        XCTAssertEqual(TripCopy.mappedCrossing(p.legs[2].mapped!),
+                       "Mapped in OpenStreetMap as a crossing with traffic signals, lowered kerb, tactile paving, not checked by Maply.")
+        XCTAssertEqual(p.unreadItems, 0)
+
+        let groups = RouteSummary.groups(for: p, origin: nil, destinationName: "X")
+        XCTAssertEqual(groups.first { $0.code == "mapped_steps" }?.heading, "Steps mapped in OpenStreetMap")
+        XCTAssertEqual(groups.first { $0.code == "a_future_code" }?.heading, "Survey note", "unknown codes show generically")
+        XCTAssertEqual(RouteSummary.observedTitle(groups.filter { $0.tier == .observed }), TripCopy.observedOrMappedTitle)
+        XCTAssertTrue(RouteSummary.headerLine(p, groups: groups).contains("in map data"))
+        XCTAssertNotNil(TripCopy.tierTitle(p.tier))
+        XCTAssertTrue(TripCopy.tierDetail(p.tier)!.contains("marked red"))
+        for code in ["osm_paths_mapped_not_surveyed", "grade_from_elevation_model", "through_known_problems"] {
+            XCTAssertNotEqual(TripCopy.fallbackLimit(code), TripCopy.fallbackLimit("new"), code)
+        }
+    }
+
+    func testAnOlderResponseWithoutTheAdditionsStillDecodes() throws {
+        let p = try RoutePreviewDecoding.plan(example("route-preview.json"))
+        XCTAssertEqual(p.tier, .surveyed)
+        XCTAssertNil(TripCopy.tierTitle(p.tier))
+        XCTAssertEqual(p.mappedPathMetres, 0); XCTAssertEqual(p.knownProblemMetres, 0)
+        XCTAssertNil(p.grade); XCTAssertNil(p.gradeSource)
+        XCTAssertTrue(p.legs.allSatisfy { $0.knownProblems.isEmpty && $0.grade == nil && $0.mapped == nil })
+    }
+
+    func testUnknownLegKindsAndTiersAreToleratedAndSaidSo() throws {
+        let data = try tampered("route-preview.json") { o in
+            o["plan_tier"] = "teleport"
+            var legs = o["legs"] as! [[String: Any]]
+            legs.append(["index": 20, "kind": "ferry", "length_m": 300.0,
+                         "geometry": ["type": "LineString", "coordinates": [[151.2, -33.9], [151.21, -33.9]]]])
+            legs.append(["index": "not a number", "kind": 5])          // unreadable: skipped, not fatal
+            o["legs"] = legs
+            var s = o["summary"] as! [String: Any]
+            s["grade_m"] = "garbled"                                    // a broken extra reads as absent
+            o["summary"] = s
+        }
+        let p = try RoutePreviewDecoding.plan(data)
+        XCTAssertEqual(p.tier, .other("teleport"))
+        XCTAssertNotNil(TripCopy.tierTitle(p.tier))
+        XCTAssertEqual(p.legs.last?.kind, .unrecognised)
+        XCTAssertEqual(p.legs.last?.rawKind, "ferry")
+        XCTAssertEqual(p.unreadItems, 1)
+        XCTAssertNil(p.grade)
+        XCTAssertEqual(RouteSummary.groups(for: p, origin: nil, destinationName: "X").first?.code, "unread_items")
+    }
+
+    @MainActor
+    func testMappedAndProblemLegsArePaintedDifferentlyInTheGame() async throws {
+        let p = try RoutePreviewDecoding.plan(withAdditions())
+        let client = RecordingClient(); client.result = .success(p)
+        let tp = TripPlanner(search: StubPlaceSearch(), client: client, now: { t0 })
+        let s = TripLocationSnapshot(followingDevice: true, deviceFix: fix(), character: quay, characterSimulated: false)
+        tp.open(with: s); tp.set(Place(name: "X", address: nil, coordinate: townHall), for: .destination)
+        tp.plan(s)
+        await waitUntil { if case .preview = tp.phase { true } else { false } }
+        let route = try XCTUnwrap(tp.gameRoute)
+        XCTAssertEqual(route.pieces.map(\.style), [.knownProblem, .knownProblem], "known problems outrank mapped")
+        let mesh = RouteOverlay.mesh(route)
+        XCTAssertTrue(mesh.vertices.contains { $0.kind == GroundKind.routeProblem })
+        let mappedOnly = GameRoute(line: [quay, townHall], destination: townHall, name: "T",
+                                   pieces: [.init(style: .mapped, points: [quay, townHall])])
+        XCTAssertTrue(RouteOverlay.mesh(mappedOnly).vertices.contains { $0.kind == GroundKind.routeMapped })
+    }
+}
+
 // MARK: Summary and wording
 
 final class RouteSummaryTests: XCTestCase {
@@ -711,6 +1159,50 @@ final class RouteSummaryTests: XCTestCase {
         let p = plan(legs: legs, warnings: [warning(0, "endpoint_gap_not_assessed", .info, leg: 0, "The 5 m between the origin and the footpath is not assessed.")])
         let g = RouteSummary.groups(for: p, origin: nil, destinationName: "X").first { $0.code == "endpoint_gap_not_assessed" }!
         XCTAssertEqual(g.items.first?.message, "The 5 m between the start and the footpath isn't assessed.")
+    }
+
+    func testTheDestinationEndIsWhereTheRouteEndsNotStarts() {
+        let server = "No usable footpath was found right beside the destination, so the route starts from the nearest one, 48 m away on Bathurst Street. The way there is not assessed."
+        let legs = [RouteLeg(id: 7, kind: .endpointGap, coordinates: [], lengthMetres: 48, gapEnd: .destination)]
+        let p = plan(legs: legs, warnings: [warning(0, "endpoint_extended_match", .prominent, leg: 7, server)])
+        let g = RouteSummary.groups(for: p, origin: nil, destinationName: "X").first { $0.code == "endpoint_extended_match" }!
+        XCTAssertEqual(g.items.first?.message,
+                       "No usable footpath was found right beside the destination, so the route ends at the nearest one, 48 m away on Bathurst Street. The way from there to the destination isn't assessed.")
+        XCTAssertEqual(g.items.first?.leg, 7, "kept so the map can show where")
+        let start = TripCopy.extendedMatch("No usable footpath was found right beside the origin, so the route starts from the nearest one, 30 m away on George Street. The way there is not assessed.", end: .origin)
+        XCTAssertEqual(start, "No usable footpath was found right beside the start, so the route starts from the nearest one, 30 m away on George Street. The way from the start to there isn't assessed.")
+    }
+
+    func testObservedProblemsAndUnknownsAreSeparateTiers() {
+        XCTAssertEqual(RouteSummary.tier("steep_slope_observed"), .observed)
+        XCTAssertEqual(RouteSummary.tier("blocking_permanence_unknown"), .observed, "a blockage a photo showed is observed")
+        XCTAssertEqual(RouteSummary.tier("something_new"), .observed, "unfamiliar codes are never played down")
+        XCTAssertEqual(RouteSummary.tier("crossing_unverified"), .unknown)
+        XCTAssertEqual(RouteSummary.tier("footpath_unknown"), .unknown)
+        XCTAssertEqual(RouteSummary.tier("simulated_start"), .notice)
+    }
+
+    func testTheHeaderCountsWhatTheListShowsAndNeverGivesAVerdict() {
+        var p = plan(warnings: [warning(0, "crossing_unverified", .prominent), warning(1, "steep_slope_observed", .prominent),
+                                warning(2, "steep_slope_observed", .prominent)])
+        p.crossings = 3; p.sharedSurfaceTransitions = 1; p.evidence = EvidenceMetres(observed: 640, uncertain: 0.4, unknown: 200); p.endpointGapMetres = 69
+        let line = RouteSummary.headerLine(p, groups: RouteSummary.groups(for: p, origin: nil, destinationName: "X"))
+        XCTAssertEqual(line, "2 problems seen in survey photos · 4 crossings not checked · 200 m not surveyed · 69 m at the ends not assessed")
+        var clean = plan(); clean.endpointGapMetres = 0; clean.evidence = EvidenceMetres(observed: 300)
+        XCTAssertEqual(RouteSummary.headerLine(clean, groups: []), TripCopy.previewLine, "nothing to count is never called clear")
+    }
+
+    func testCrowdedCrossingMarkersMoveAsideEachADifferentWay() {
+        let start = GeoCoordinate(latitude: -33.8688, longitude: 151.2093)
+        let near = GeoCoordinate(latitude: -33.86885, longitude: 151.20935)       // about 7 m away
+        let far = GeoCoordinate(latitude: -33.8720, longitude: 151.2093)
+        let legs = [RouteLeg(id: 1, kind: .crossing, coordinates: [start]), RouteLeg(id: 2, kind: .crossing, coordinates: [near]),
+                    RouteLeg(id: 3, kind: .crossing, coordinates: [far])]
+        let o = RouteLines.markerOffsets(legs, avoiding: [start])
+        XCTAssertNotNil(o[1], "moves off the start pin")
+        XCTAssertNotNil(o[2])
+        XCTAssertNotEqual(o[1], o[2], "and off each other")
+        XCTAssertNil(o[3], "a marker on its own stays put")
     }
 
     func testMixedLegsAreMixedWithNoThreshold() {
@@ -795,6 +1287,9 @@ final class RouteSummaryTests: XCTestCase {
 
     func testDistancesAndMonths() {
         XCTAssertEqual(TripCopy.distance(0.4), "under 1 m")
+        XCTAssertEqual(TripCopy.distance(0), "0 m", "nothing is not \"under 1 m\"")
+        XCTAssertEqual(TripCopy.provenance(ReleaseInfo(id: 1, graphVersion: "r1-abc", asOfDate: "2026-11-24", policyVersion: "manual_chair_v1"))?
+                        .hasPrefix("Survey data release 1, photo ages as of 24 "), true)
         XCTAssertEqual(TripCopy.distance(37.4), "37 m")
         XCTAssertEqual(TripCopy.distance(344), "340 m")
         XCTAssertEqual(TripCopy.distance(1420), String(format: "%.1f km", 1.42))
@@ -820,7 +1315,30 @@ final class RouteSummaryTests: XCTestCase {
                  TripCopy.limitsNote, TripCopy.coverageEdge, TripCopy.gapNotAssessed(.origin, 5), TripCopy.gapNotAssessed(.destination, 2),
                  TripCopy.plannedFrom(TripEndpoint(coordinate: quay, label: "Central", source: .searchedPlace)),
                  TripCopy.plannedFrom(TripEndpoint(coordinate: quay, label: "", source: .device(accuracy: 5))),
-                 TripCopy.plannedFrom(TripEndpoint(coordinate: quay, label: "", source: .simulatedCharacter))]
+                 TripCopy.plannedFrom(TripEndpoint(coordinate: quay, label: "", source: .simulatedCharacter)),
+                 TripCopy.mappedPathLabel, TripCopy.legendMapped, TripCopy.legendKnownProblem, TripCopy.gradeCaveat(nil),
+                 TripCopy.gradeCaveat(GradeSource(name: "DEM", approximate: true)), TripCopy.unreadItems(2), TripCopy.fallbackWhy,
+                 TripCopy.fallbackMapNote, TripCopy.helpMapButton, TripCopy.helpMapSaved, TripCopy.helpMapNote, TripCopy.helpMapIntro,
+                 TripCopy.outsideFallbackNote, TripCopy.observedOrMappedTitle, TripCopy.walkingTime(600),
+                 TripCopy.mappedCrossing(MappedCrossing(crossing: "unmarked", kerb: "raised", tactilePaving: "no", signals: false))!]
+        let tiers: [PlanTier] = [.surveyedExtended, .mappedPaths, .throughKnownProblems, .other("x")]
+        s += tiers.flatMap { [TripCopy.tierTitle($0)!, TripCopy.tierDetail($0)!] }
+        s += ["footpath_absent", "footpath_ends", "fixed_barrier", "fixed_barrier_flagged", "mapped_steps", "mapped_wheelchair_no", "x"].map(TripCopy.knownProblem)
+        s += ["osm_paths_mapped_not_surveyed", "grade_from_elevation_model", "through_known_problems"].map(TripCopy.fallbackLimit)
+        s += ["route_uses_excluded_footpath", "mapped_path_unsurveyed", "mapped_raised_kerb", "mapped_steps", "steep_grade_mapped",
+              "footpath_absent_contradicted", "moderate_grade_mapped", "mapped_surface_unpaved", "unread_items"].map(TripCopy.warningHeading)
+        s += TripCopy.gradeRows(GradeMetres(gentle: 1, moderate: 1, steep: 1, noData: 1)).map(\.0)
+        let fb = FallbackPlan(tier: .standardWalking, reason: .outsideCoverage(.destination),
+                              origin: TripEndpoint(coordinate: quay, label: "A", source: .searchedPlace),
+                              destination: TripEndpoint(coordinate: townHall, label: "B", source: .searchedPlace),
+                              line: [quay, townHall], distanceMetres: 2000, straightLineMetres: 1500, gap: townHall)
+        var straight = fb; straight.tier = .straightLine
+        s += [fb, straight].flatMap { [TripCopy.fallbackTitle($0.tier), TripCopy.fallbackDetail($0)] }
+        s += [RoutePlanningError.outsideCoverage(nil), .tooFarFromNetwork(nil, maxMetres: nil), .noRoute(.other, originIsolated: false, destinationIsolated: false)].map(TripCopy.gapReason)
+        s += [RouteLeg(id: 9, kind: .mappedPath, coordinates: [], lengthMetres: 40, knownProblems: ["mapped_steps"],
+                       grade: LegGrade(maxPercent: 9, metres: GradeMetres()),
+                       mappedTags: MappedPathTags(highway: "steps", surface: "paving_stones", wheelchair: "no")),
+              RouteLeg(id: 10, kind: .unrecognised, coordinates: [])].flatMap { [TripCopy.legTitle($0), TripCopy.legDetail($0)] }
         s += (TripCopy.coreLimitCodes + ["connectors_inferred", "no_footway_network", "no_grade_separation", "approximate_boundary", "new"]).map(TripCopy.fallbackLimit)
         s += codes.map(TripCopy.warningHeading)
         s += Evidence.allCases.flatMap { [TripCopy.evidence($0), TripCopy.legend($0)] }
@@ -853,6 +1371,10 @@ final class RouteSummaryTests: XCTestCase {
               TripCopy.imageryRange(MonthRange(from: "2019-06", to: "2024-03")), TripCopy.imageryRange(nil)]
         s += SlopeObservations.Category.allCases.map { TripCopy.slopeEntry(.init(feature: .kerbRamp, axis: .cross, category: $0, count: 1)) }
         s.append(RouteSummary.announcement(for: p, groups: RouteSummary.groups(for: p, origin: nil, destinationName: "X")))
+        s += [TripCopy.planningSlow, TripCopy.myLocationDenied, TripCopy.noSlopeTags, TripCopy.observedTitle, TripCopy.unknownTitle,
+              TripCopy.aboutTitle, TripCopy.alwaysLightMap, TripCopy.alwaysLightMapDetail,
+              RouteSummary.headerLine(p, groups: RouteSummary.groups(for: p, origin: nil, destinationName: "X")),
+              TripCopy.extendedMatch("No usable footpath was found right beside the destination, so the route starts from the nearest one, 4 m away on A St. The way there is not assessed.", end: .destination)]
         return s
     }
 

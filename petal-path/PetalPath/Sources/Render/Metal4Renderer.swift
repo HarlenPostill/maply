@@ -112,7 +112,7 @@ final class Metal4Renderer: NSObject, MTKViewDelegate {
 
     /// Declares newly uploaded tiles and drops unloaded ones once no frame in flight can use them.
     private func syncResidency() {
-        let changes = scene.streamer.takeResidencyChanges()
+        let changes = scene.takeResidencyChanges()
         var dirty = false
         for b in changes.added { residency.addAllocation(b); dirty = true }
         if !changes.removed.isEmpty { retiring.append((frameNumber, changes.removed)) }

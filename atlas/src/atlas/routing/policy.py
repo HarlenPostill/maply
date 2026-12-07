@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-POLICY_VERSION = 'manual_chair_v1'
+POLICY_VERSION = 'manual_chair_v2'
 API_VERSION = 'maply-route-preview/1'
 
 
@@ -35,6 +35,34 @@ class Policy:
     shared_transition_penalty_m: float = 10.0
     gap_weight: float = 3.0
 
+    # "Through known problems": the last fallback. Only when no route avoids excluded footpath does a
+    # preview go over it, with every such stretch marked. Never chosen while any other route exists.
+    relaxed_fallback: bool = True
+    relaxed_absent_multiplier: float = 8.0     # footpath reported absent or ending
+    relaxed_barrier_multiplier: float = 20.0   # fixed barriers, steps, mapped steps, mapped wheelchair=no
+    relaxed_crossing_penalty_m: float = 300.0  # a crossing excluded for steps reported nearby
+
+    # OpenStreetMap paths, crossings and kerbs: `mapped` evidence, never observed or verified.
+    mapped_multiplier: float = 1.5             # the same as unknown surveyed footpath
+    mapped_unpaved_multiplier: float = 2.5
+    mapped_match_penalty_m: float = 20.0       # an endpoint matched to a mapped path, so survey footpath wins
+    mapped_attach_m: float = 18.0              # an OSM path end within this of a street joins its footpath side
+    osm_crossing_reach_m: float = 25.0         # OSM crossing node within this of a junction ...
+    osm_crossing_arm_m: float = 6.0            # ... and this close to the crossed street's centreline
+    mapped_raised_kerb_penalty_m: float = 60.0
+    mapped_accessible_crossing_penalty_m: float = 20.0   # signalised or marked, with lowered or flush kerbs
+    # A survey "footpath absent" that OSM contradicts with a mapped sidewalk on that side.
+    sidewalk_match_m: float = 15.0
+    contradicted_absent_multiplier: float = 3.0
+
+    # Longitudinal grade from an elevation model (approximate). 1:12 is 8.33 %.
+    grade_window_m: float = 30.0
+    moderate_grade_pct: float = 5.0
+    steep_grade_pct: float = 8.33
+    max_plausible_grade_pct: float = 20.0      # steeper is treated as a model artefact (bridges, cuttings)
+    moderate_grade_multiplier: float = 1.15
+    steep_grade_multiplier: float = 2.0
+
     def describe(self) -> dict:
         return {
             'version': self.version,
@@ -50,7 +78,10 @@ class Policy:
                 'flagged_observation': 'uncertain; excludes only for fixed barriers and steps',
                 'missing_fact': 'unknown',
                 'steep_slope': 'eligible_with_prominent_warning',
-                'slope_cost': 'none',
+                'slope_cost': 'survey slope tags: none; elevation-model grades: steep x2, moderate x1.15',
+                'through_known_problems': 'only when no other route exists; every excluded stretch is marked',
+                'osm_paths': 'mapped evidence, never observed; cost as unknown footpath',
+                'osm_contradicts_absent_footpath': 'eligible at x3 cost with a prominent warning',
                 'imagery_age': 'reported_separately',
                 'crossings_and_connectors': 'always_unverified',
                 'designated_pedestrian_or_shared_street': 'missing_footpath_allowed_when_per_way_designation_covers_piece',
@@ -81,6 +112,12 @@ LIMITS: dict[str, str] = {
     'designation_unavailable': 'Per-way street designations are not loaded; no street gets the pedestrian or '
                                'shared-zone allowance.',
     'connectors_inferred': 'Some links join streets that stop short of each other. They are inferred.',
+    'osm_paths_mapped_not_surveyed': 'Some paths come from OpenStreetMap. Maply has no survey photos of them: surface, '
+                                     'width, kerbs and slopes there are not checked.',
+    'grade_from_elevation_model': 'Gradients come from the NSW 5 m elevation model. They are approximate, cover '
+                                  'stretches of about 30 m, and miss short ramps, kerbs and cross slopes.',
+    'through_known_problems': 'No route avoids footpath that survey photos showed as a problem, so this preview goes '
+                              'through it. Those parts are marked and are likely impassable until checked.',
     'endpoint_extended_match': 'An endpoint had no usable footpath beside it, so the nearest eligible footpath was '
                                'used. The way to it may be long or cross streets, and is not assessed.',
 }

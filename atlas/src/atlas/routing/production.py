@@ -7,7 +7,10 @@ Configuration comes from the process environment only. It never reads `atlas/.en
 
 | Variable | Default | |
 | --- | --- | --- |
-| `ATLAS_API_DATABASE_URL` | required | A read-only login (see `api/provision.sh`). |
+| `ATLAS_API_SNAPSHOT_FILE` | `/app/var/route_snapshot.json.gz` | The routing artifact. When it exists the service serves from it and never contacts the database. |
+| `ATLAS_API_DATABASE_URL` | required without the artifact | A read-only login (see `api/provision.sh`). |
+| `ATLAS_OSM_FILE` | `/app/var/osm_pedestrian.json` | Optional OpenStreetMap paths, crossings and kerbs. |
+| `ATLAS_ELEVATION_FILE` | `/app/var/elevation_samples.json` | Optional elevation samples for grades. |
 | `PORT` | required | Set by Railway. |
 | `ATLAS_API_HOST` | `0.0.0.0` | |
 | `ATLAS_DESIGNATIONS_FILE` | `/app/var/osm_way_designations.json` | Must exist. |
@@ -35,13 +38,18 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from atlas.routing import designation
+from atlas.routing import grade as grade_model
+from atlas.routing import osm as osm_model
 from atlas.routing.limits import Limits, RateLimiter
-from atlas.routing.service import Service
+from atlas.routing.service import JsonFile, Service, file_service
 from atlas.routing.snapshot import SnapshotError, connect_readonly, load_with_retry, read_marker
 
 log = logging.getLogger('atlas.production')
 
 DEFAULT_DESIGNATIONS = '/app/var/osm_way_designations.json'
+DEFAULT_SNAPSHOT = '/app/var/route_snapshot.json.gz'
+DEFAULT_OSM = '/app/var/osm_pedestrian.json'
+DEFAULT_ELEVATION = '/app/var/elevation_samples.json'
 # Logins the public service must never use: the database owner and the tagger's roles.
 FORBIDDEN_USERS = frozenset({'atlas', 'postgres', 'maply', 'tagger'})
 PRIVILEGED_BUILTINS = ('pg_write_all_data', 'pg_read_server_files', 'pg_write_server_files',
@@ -63,6 +71,9 @@ class Config:
     refresh_s: float
     client_ip_header: str | None
     max_connections: int
+    snapshot_file: Path | None = None     # set when the artifact exists: serve from it, no database
+    osm_file: Path | None = None
+    elevation_file: Path | None = None
 
 
 def _int(env: dict, name: str, default: int | None, lo: int, hi: int) -> int:
@@ -78,17 +89,21 @@ def _int(env: dict, name: str, default: int | None, lo: int, hi: int) -> int:
 
 def load_config(env: dict | None = None) -> Config:
     env = os.environ if env is None else env
+    snapshot = Path(env.get('ATLAS_API_SNAPSHOT_FILE', '').strip() or DEFAULT_SNAPSHOT)
+    snapshot = snapshot if snapshot.is_file() else None
     url = env.get('ATLAS_API_DATABASE_URL', '').strip()
-    if not url:
-        raise ConfigError('ATLAS_API_DATABASE_URL is required (a read-only login; see api/provision.sh).')
-    try:
-        user = conninfo_to_dict(url).get('user')
-    except psycopg.ProgrammingError:
-        raise ConfigError('ATLAS_API_DATABASE_URL is not a valid connection string.') from None
-    if not user:
-        raise ConfigError('ATLAS_API_DATABASE_URL must name its login.')
-    if user.lower() in FORBIDDEN_USERS:
-        raise ConfigError(f'ATLAS_API_DATABASE_URL uses the {user!r} login. Use the read-only API login.')
+    if not url and snapshot is None:
+        raise ConfigError('ATLAS_API_DATABASE_URL is required (a read-only login; see api/provision.sh) '
+                          'unless the routing artifact ATLAS_API_SNAPSHOT_FILE exists.')
+    if url:
+        try:
+            user = conninfo_to_dict(url).get('user')
+        except psycopg.ProgrammingError:
+            raise ConfigError('ATLAS_API_DATABASE_URL is not a valid connection string.') from None
+        if not user:
+            raise ConfigError('ATLAS_API_DATABASE_URL must name its login.')
+        if user.lower() in FORBIDDEN_USERS:
+            raise ConfigError(f'ATLAS_API_DATABASE_URL uses the {user!r} login. Use the read-only API login.')
     header = env.get('ATLAS_API_CLIENT_IP_HEADER', '').strip().lower() or None
     if header == 'x-forwarded-for':
         raise ConfigError('X-Forwarded-For is client-controlled. Use the single header the proxy sets.')
@@ -100,6 +115,9 @@ def load_config(env: dict | None = None) -> Config:
         refresh_s=float(_int(env, 'ATLAS_API_REFRESH_S', 1800, 60, 86400)),
         client_ip_header=header,
         max_connections=_int(env, 'ATLAS_API_MAX_CONNECTIONS', 64, 8, 1024),
+        snapshot_file=snapshot,
+        osm_file=Path(env.get('ATLAS_OSM_FILE', '').strip() or DEFAULT_OSM),
+        elevation_file=Path(env.get('ATLAS_ELEVATION_FILE', '').strip() or DEFAULT_ELEVATION),
     )
 
 
@@ -201,13 +219,18 @@ def role_url(owner_url: str, role: str, password: str) -> str:
 
 
 def production_service(cfg: Config) -> Service:
+    if cfg.snapshot_file is not None:
+        # The routing artifact baked into the image: start in seconds, and never wake the database.
+        return file_service(cfg.snapshot_file, cfg.designations, osm_path=cfg.osm_file, elevation_path=cfg.elevation_file)
+    osm = JsonFile(cfg.osm_file, osm_model.load, osm_model)
+    elevation = JsonFile(cfg.elevation_file, grade_model.load, grade_model)
     url = cfg.database_url
 
     def marker():
         with connect_readonly(url, timeout_s=10) as conn:
             return read_marker(conn)
     return Service(lambda: load_with_retry(url, check=require_safe_credentials),
-                   designation.FileSource(cfg.designations).current, marker=marker)
+                   designation.FileSource(cfg.designations).current, marker=marker, osm=osm, elevation=elevation)
 
 
 def main(env: dict | None = None) -> int:
@@ -231,7 +254,8 @@ def main(env: dict | None = None) -> int:
         return EXIT_CONFIG
     service.run_background(cfg.refresh_s)
     limiter = RateLimiter(Limits(client_ip_header=cfg.client_ip_header))
-    log.info('listening on %s:%d (client limits: %s)', cfg.host, cfg.port, cfg.client_ip_header or 'shared bucket')
+    log.info('listening on %s:%d (snapshot: %s, client limits: %s)', cfg.host, cfg.port, service.source,
+             cfg.client_ip_header or 'shared bucket')
     # Keep-alive outlasts the edge's 60 s idle timeout, so the proxy never reuses a closed connection.
     uvicorn.run(create_app(service, limiter=limiter), host=cfg.host, port=cfg.port,
                 access_log=False, proxy_headers=False, server_header=False, log_level='info',

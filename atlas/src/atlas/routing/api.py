@@ -133,7 +133,7 @@ def create_app(service: Service, max_concurrency: int = 4, limiter: RateLimiter 
         if state.graph is None:
             return unavailable()
         return {'status': 'ready', 'api_version': API_VERSION, 'release_id': state.graph.snapshot.release.id,
-                'graph_version': state.graph.version}
+                'graph_version': state.graph.version, 'instance': service.instance()}
 
     @app.get('/v1/coverage')
     async def get_coverage():

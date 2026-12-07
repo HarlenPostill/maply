@@ -73,12 +73,17 @@ class Designator:
                                                 'content_sha256': self.digest[:12]}
         self.spacing, self.match = spacing_m, match_m
         self.ways: list[tuple[int, str, list, list]] = []
+        self.way_ids = {w['way_id'] for w in (doc or {}).get('ways', [])}
         self.grids: dict[str, SegmentGrid] = {}
         for way in (doc or {}).get('ways', []):
             line = proj.line(way['coords'])
             index = len(self.ways)
             self.ways.append((way['way_id'], way['highway'], line, cumulative(line)))
             self.grids.setdefault(way['name'], SegmentGrid(cell=25.0)).add_line(line, index)
+
+    def release(self) -> None:
+        """Drop the way geometry and grids once every piece is classified; the digest and source stay."""
+        self.ways, self.grids = [], {}
 
     def classify(self, street_name: str | None, line, cum) -> tuple[str, float, list[int], str]:
         """(designation, matched share of samples, matched OSM way ids, basis) for a projected piece."""

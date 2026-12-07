@@ -37,7 +37,33 @@ observations, not measured gradients. Missing slope tags do not mean level groun
 Nothing has run on a real iPhone. Real-world wheelchair travel, physical route accessibility,
 device GPS performance, cellular behaviour, thermal/battery performance and spoken VoiceOver
 remain untested. Accessibility-tree checks are not a spoken VoiceOver test. Contrast was not
-instrument-measured. Trip screens currently use light appearance.
+instrument-measured.
+
+## Wheelchair UX round 2 — 24 November 2026
+
+The merged review's seven priorities were implemented in the app only (no backend change, nothing
+deployed or committed): adaptive dark mode with an optional always-light map, the hidden game HUD removed
+from the accessibility tree, a close button and escape action on every sheet state, a muted map without
+points of interest, a pinned problems-first header with Steps, two warning tiers, "About this data",
+device location as the default start independent of the game, Apple-match destination naming, no false
+"start has changed" banner on an old reading, "ends at" wording for the destination end, list and map
+linking, "Show route", spread crossing markers with 44 pt targets, accessibility-size layouts, planning
+Cancel with a waking-service note, and Reduce Motion. 89 unit tests pass. The flow was driven on the
+iPhone 18 Pro Simulator (iOS 27) against the live route service in light, dark and the largest text size.
+Still not done: a spoken VoiceOver pass, a real device, measured contrast, and the server's own
+"starts from" wording (rewritten in the app instead).
+
+## Route service additions and fallbacks — 27 November 2026
+
+App only, alongside a server change in `atlas/` made separately; nothing committed or deployed. The app decodes
+`plan_tier`, mapped-path and known-problem metres, elevation-model grade bands and source, `known_problems` and
+`grade` on footpath legs, the new `mapped_path` leg, OpenStreetMap `mapped` details on crossings, the new warning
+and limit codes, `details.straight_line_m` on no-route errors, and the health `instance` block, and still accepts
+responses without any of them. No-route answers fall back to Apple Maps' walking route, then the straight line,
+with "Help map this" saving the gap locally. Debug builds have a "Wake route service" health check.
+105 unit tests pass on the iPhone 18 Pro Simulator, all with stubbed service, MapKit and health responses.
+Not done: the new UI was not driven on a device or Simulator, and no real MapKit directions or live server with
+the new fields was exercised (the shared examples in `atlas/docs/routing-examples/` don't contain them yet).
 
 ## Local use and production
 
