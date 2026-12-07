@@ -7,6 +7,7 @@ import './review.css';
 
 const QUEUES: { key: ReviewQueue; label: string; description: string; group: 'review' | 'recover' | 'done' }[] = [
   { key: 'absence', label: 'No footpath', description: 'Double-check the absence decisions', group: 'review' },
+  { key: 'barrier', label: 'Flagged barriers', description: 'Uncertain steps and fixed obstructions that routes avoid', group: 'review' },
   { key: 'untagged', label: 'Photos to tag', description: 'New saved photos ready for an AI annotation proposal', group: 'review' },
   { key: 'ready', label: 'Ready to confirm', description: 'AI second opinions waiting for you', group: 'review' },
   { key: 'needs_check', label: 'Needs a look', description: 'Inspect images and their quality checks', group: 'review' },
@@ -95,9 +96,11 @@ export default function ReviewWorkspace({ job }: { job: JobSummary }) {
     </aside>
     <main className="review-main">
       <header className="review-section-head"><div><span className="review-eyebrow">Dataset review</span><h1>{definition?.label ?? 'Review'}</h1><p>{definition?.description}</p></div><button className="btn btn-quiet" onClick={() => setRevision((value) => value + 1)} disabled={busy}>Refresh</button></header>
-      {queue === 'absence' && <section className="review-start" aria-label="Start AI second review">
-        <div><h2>A fresh look at “no footpath”</h2><p>The AI examines each original photo again and saves its result automatically. No second manual review is needed.</p><small>Model: {summary?.provider.model ?? 'Loading…'}{summary?.counts.absence_only !== undefined ? ` · ${number(summary.counts.absence_only)} points have only the absence check` : ''}</small></div>
-        <form onSubmit={(event) => { event.preventDefault(); void perform(() => reviewRequest(`/api/jobs/${job.id}/review/batches`, batchSchema, { body: { limit, concurrency, auto_confirm: true } }), 'AI second review started. Results will be saved automatically in Confirmed.'); }}>
+      {(queue === 'absence' || queue === 'barrier') && <section className="review-start" aria-label="Start AI second review">
+        {queue === 'absence'
+          ? <div><h2>A fresh look at “no footpath”</h2><p>The AI examines each original photo again and saves its result automatically. No second manual review is needed.</p><small>Model: {summary?.provider.model ?? 'Loading…'}{summary?.counts.absence_only !== undefined ? ` · ${number(summary.counts.absence_only)} points have only the absence check` : ''}</small></div>
+          : <div><h2>A fresh look at flagged barriers</h2><p>These photos were flagged as uncertain, yet the steps or fixed obstruction they show still closes the footpath to routes. The AI examines each photo again and saves its result automatically, or check them yourself below.</p><small>Model: {summary?.provider.model ?? 'Loading…'}{summary?.counts.barrier !== undefined ? ` · ${number(summary.counts.barrier)} flagged barriers` : ''}</small></div>}
+        <form onSubmit={(event) => { event.preventDefault(); void perform(() => reviewRequest(`/api/jobs/${job.id}/review/batches`, batchSchema, { body: { limit, concurrency, auto_confirm: true, queue } }), 'AI second review started. Results will be saved automatically in Confirmed.'); }}>
           <label>Photos<input aria-label="Photos per AI review batch" type="number" min={1} max={5000} required value={limit} onChange={(event) => setLimit(Number(event.target.value))} /></label>
           <label>At a time<select aria-label="Parallel AI reviews" value={concurrency} onChange={(event) => setConcurrency(Number(event.target.value))}>{Array.from({ length: 20 }, (_, index) => index + 1).map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
           <button type="submit" className="btn btn-primary" disabled={busy || !summary?.provider.configured || !!activeBatch || !Number.isInteger(limit) || limit < 1 || limit > 5000}>Review next {number(limit || 0)} with AI</button>
