@@ -1,0 +1,27 @@
+{
+  "name": "maply-viz",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Footpath material map of the City of Sydney, from the Maply survey. Local only.",
+  "scripts": {
+    "data": "python3 -I scripts/build_data.py",
+    "dev": "vite --host 127.0.0.1 --port 5180",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "maplibre-gl": "^6.21.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.2"
+  }
+}
