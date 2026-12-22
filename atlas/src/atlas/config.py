@@ -14,6 +14,7 @@ DESIGNATIONS_FILE = ROOT / 'var' / 'osm_way_designations.json'
 SNAPSHOT_FILE = ROOT / 'var' / 'route_snapshot.json.gz'
 OSM_FILE = ROOT / 'var' / 'osm_pedestrian.json'
 ELEVATION_FILE = ROOT / 'var' / 'elevation_samples.json'
+AUTHORITY_FILE = ROOT / 'var' / 'authority_sources.json'
 DEFAULT_SOURCE_URL = 'postgresql://maply:maply@127.0.0.1:5433/maply'
 
 

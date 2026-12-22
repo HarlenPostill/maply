@@ -41,7 +41,10 @@ def _keep(way: dict, street_ids: set) -> str | None:
     """'path', 'sidewalk' or None (not used)."""
     t = way['tags']
     hw = t.get('highway')
-    if way['way_id'] in street_ids or t.get('area') == 'yes' or t.get('indoor') == 'yes':
+    if way['way_id'] in street_ids or t.get('area') == 'yes':
+        return None
+    # Indoor ways are kept only as walkable passages (arcades, stations); they carry an indoor warning.
+    if indoor(t) and hw not in ('corridor', 'footway', 'pedestrian', 'steps'):
         return None
     if t.get('access') in ('private', 'no') or t.get('foot') in ('no', 'private'):
         return None
@@ -50,6 +53,10 @@ def _keep(way: dict, street_ids: set) -> str | None:
     if t.get('footway') == 'sidewalk':
         return 'sidewalk'
     return 'path'
+
+
+def indoor(tags: dict) -> bool:
+    return tags.get('highway') == 'corridor' or tags.get('indoor') not in (None, 'no')
 
 
 def worst_kerb(values) -> str | None:
@@ -196,6 +203,13 @@ def apply(g, doc: dict) -> None:
             if cum[-1] <= 0.01:
                 continue
             el = _mapped_element(g, corner_of[ids[0]], corner_of[ids[-1]], line, cum, coords, w, reasons, unpaved)
+            lifts = [(cum[k], n) for k, n in enumerate(ids) if node_tags.get(n, {}).get('highway') == 'elevator']
+            if lifts:
+                from atlas.routing.authority import Note
+                el.notes = [Note('mapped_lift', 'prominent', along, 0.0, f'osm-node-{n}', g.proj.lnglat(*xy[n]),
+                                 'OpenStreetMap maps a lift on this path. Lifts can be out of service or closed; '
+                                 'Maply has not checked it.') for along, n in lifts]
+                stats['pieces_with_mapped_lifts'] += 1
             if not _layered(t):
                 el.path_crossings = _street_crossings(g, el, t, node_tags, ids)
                 stats['midblock_crossings'] += len(el.path_crossings)
@@ -238,7 +252,7 @@ def crossing_penalty_for(policy, facts) -> float:
 
 
 MAPPED_TAGS = ('highway', 'footway', 'surface', 'smoothness', 'width', 'incline', 'wheelchair', 'name', 'crossing',
-               'kerb', 'tactile_paving')
+               'kerb', 'tactile_paving', 'indoor', 'level')
 
 
 def _mapped_element(g, u, v, line, cum, coords, way, reasons, unpaved):

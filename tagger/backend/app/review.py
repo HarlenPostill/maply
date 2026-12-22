@@ -9,7 +9,8 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import String, exists, func, select
+from sqlalchemy import String, cast, exists, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.orm import Session
 
 from app import backlog, tagging
@@ -22,8 +23,27 @@ from app.tag_schema import LabelResult, build_prompt, annotation_schema
 router = APIRouter(prefix='/api')
 MAX_CONCURRENT_REVIEWS = 20
 ABSENCE_REASON = 'footpath: absence requires review before route exclusion'
-Queue = Literal['absence', 'needs_check', 'skipped', 'no_imagery', 'blocked', 'ready', 'confirmed', 'recovery', 'untagged']
-QUEUES = ('absence', 'needs_check', 'skipped', 'no_imagery', 'blocked', 'ready', 'confirmed', 'recovery', 'untagged')
+Queue = Literal['absence', 'barrier', 'needs_check', 'skipped', 'no_imagery', 'blocked', 'ready', 'confirmed', 'recovery',
+                'untagged']
+QUEUES = ('absence', 'barrier', 'needs_check', 'skipped', 'no_imagery', 'blocked', 'ready', 'confirmed', 'recovery', 'untagged')
+BatchQueue = Literal['absence', 'barrier']
+
+# Features the atlas treats as a fixed barrier (atlas/src/atlas/routing/evidence.py): steps interrupting the
+# footpath, a driveway step or open gap, or a blocking hazard that is fixed or a step. The atlas excludes these
+# footpath sides from routes even while the photo is flagged as uncertain, so each one is worth a fresh look.
+_BESIDE = '!(@.tags.route_relation.value == "beside_route") && !(@.tags.affected_width.value == "outside_route")'
+BARRIER_PATH = ('$.features[*] ? ('
+    f'(@.kind == "footpath_section" && {_BESIDE} && @.tags.interruption.value == "steps")'
+    f' || (@.kind == "driveway" && {_BESIDE} && (@.tags.entry_join.value == "step" || @.tags.entry_join.value == "open_gap"'
+    ' || @.tags.exit_join.value == "step" || @.tags.exit_join.value == "open_gap"))'
+    ' || (@.kind == "hazard" && (@.tags.route_relation.value == "on_route" || @.tags.route_relation.value == "partially_encroaching")'
+    ' && !(@.tags.affected_width.value == "outside_route")'
+    ' && (@.tags.clear_passage.value == "blocked" || (@.tags.affected_width.value == "full_width" && @.tags.bypass.value == "not_visible"))'
+    ' && (@.tags.persistence.value == "fixed" || @.tags.type.value == "step")))')
+
+
+def fixed_barrier():
+    return func.jsonb_path_exists(Shot.labels, cast(literal(BARRIER_PATH), JSONPATH))
 
 
 def now():
@@ -43,6 +63,9 @@ def confirmed():
 def condition(queue):
     if queue == 'absence':
         return (Shot.labels['footpath']['value'].astext == 'absent') & tagging.eligible() & ~confirmed()
+    if queue == 'barrier':
+        # Flagged photos only: an unflagged barrier is already treated as observed.
+        return (Shot.status == 'needs_check') & tagging.eligible() & fixed_barrier() & ~confirmed()
     if queue == 'confirmed':
         return confirmed()
     if queue == 'ready':
@@ -112,6 +135,7 @@ class StartBatch(BaseModel):
     limit: int = Field(20, ge=1, le=5000, strict=True)
     concurrency: int = Field(2, ge=1, le=MAX_CONCURRENT_REVIEWS, strict=True)
     auto_confirm: bool = Field(True, strict=True)
+    queue: BatchQueue = 'absence'
 
 
 def create_batch(s, jid, req, shot_id=None):
@@ -127,7 +151,7 @@ def create_batch(s, jid, req, shot_id=None):
     if not provider['api_key']:
         raise HTTPException(422, 'Save your OpenRouter key in Model settings first.')
     busy = exists().where(ReviewItem.shot_id == Shot.id, ReviewItem.status.in_(('queued', 'running', 'ready')))
-    q = select(Shot).where(Shot.job_id == jid, tagging.eligible() if shot_id else condition('absence'), ~busy)
+    q = select(Shot).where(Shot.job_id == jid, tagging.eligible() if shot_id else condition(req.queue), ~busy)
     if shot_id:
         q = q.where(Shot.id == shot_id)
     shots = s.scalars(q.order_by(Shot.ordinal).limit(req.limit).with_for_update(of=Shot)).all()

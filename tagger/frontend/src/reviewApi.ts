@@ -33,7 +33,7 @@ export type ReviewLabels = z.infer<typeof labelsSchema>;
 export type ReviewSummary = z.infer<typeof summarySchema>;
 export type ReviewBatch = z.infer<typeof batchSchema>;
 export type ReviewPage = z.infer<typeof pageSchema>;
-export type ReviewQueue = 'absence' | 'needs_check' | 'skipped' | 'no_imagery' | 'blocked' | 'recovery' | 'untagged' | 'ready' | 'confirmed';
+export type ReviewQueue = 'absence' | 'barrier' | 'needs_check' | 'skipped' | 'no_imagery' | 'blocked' | 'recovery' | 'untagged' | 'ready' | 'confirmed';
 
 export async function reviewRequest<T>(path: string, schema: z.ZodType<T>, options?: { body?: unknown; signal?: AbortSignal }): Promise<T> {
   const response = await fetch(path, {

@@ -450,3 +450,48 @@ def test_auto_acceptance_keeps_invalid_work_unconfirmed(seeded, outcome):
         review.finish(s, task['id'], task['token'], proposal(), error='Provider failed' if outcome == 'failed' else None)
         assert s.get(ReviewItem, task['id']).status == ('stale' if outcome == 'changed' else outcome)
         assert s.get(Shot, sid).labels == before
+
+
+def barrier_labels(digest, *features):
+    labels = proposal('present')
+    labels['features'] = [{'id': f'f{i}', 'kind': kind, 'region': None, 'location_description': 'fixture',
+                           'tags': {k: {'value': v, 'confidence': 0.9, 'evidence': '', 'visibility': 'clear'}
+                                    for k, v in tags.items()}} for i, (kind, tags) in enumerate(features)]
+    labels['provenance'] = {'image_sha256': digest}
+    return labels
+
+
+@pytest.mark.parametrize('features, listed', [
+    ([('footpath_section', {'interruption': 'steps'})], True),
+    ([('footpath_section', {'interruption': 'steps', 'route_relation': 'beside_route'})], False),
+    ([('driveway', {'exit_join': 'open_gap'})], True),
+    ([('hazard', {'type': 'parked_vehicle', 'route_relation': 'on_route', 'clear_passage': 'blocked', 'persistence': 'fixed'})], True),
+    ([('hazard', {'type': 'step', 'route_relation': 'partially_encroaching', 'affected_width': 'full_width', 'bypass': 'not_visible'})], True),
+    ([('hazard', {'type': 'construction', 'route_relation': 'on_route', 'clear_passage': 'blocked', 'persistence': 'temporary'})], False),
+    ([('hazard', {'type': 'tree', 'route_relation': 'on_route', 'clear_passage': 'narrowed', 'persistence': 'fixed'})], False),
+])
+def test_barrier_queue_lists_flagged_fixed_barriers_and_starts_batches_from_them(seeded, features, listed):
+    jid, sid, image = seeded
+    with session_scope() as s:
+        first = s.get(Shot, sid)
+        digest = first.result['sha256']
+        first.labels = barrier_labels(digest, *features)
+        first.result = {'file': 'images/one.jpg', 'sha256': digest}
+        # The same barrier on an accepted (unflagged) photo is not listed: it already counts as observed.
+        s.add(Shot(job_id=jid, code='S002-L1', ordinal=2, batch=1, segment_key='segment', street='Fixture Street',
+                   kind='street', side='left', view_kind='footpath', lat=-33.9, lng=151.2,
+                   geom='SRID=4326;POINT(151.2 -33.9)', heading=90, pitch=0, fov=80, url='https://example.com',
+                   filename='one.jpg', footpath='west', status='accepted', flags=[],
+                   labels=barrier_labels(digest, *features), result={'file': 'images/one.jpg', 'sha256': digest}))
+    with session_scope() as s:
+        counts = review.summary(jid, s)['counts']
+        page = review.items(jid, 'barrier', 0, 30, s)
+    assert counts['barrier'] == int(listed) and [i['id'] for i in page['items']] == ([str(sid)] if listed else [])
+    if listed:
+        with session_scope() as s:
+            batch = review.start_batch(jid, review.StartBatch(limit=5, concurrency=1, queue='barrier'), s)
+        assert batch['counts']['queued'] == 1
+    else:
+        with pytest.raises(HTTPException) as info, session_scope() as s:
+            review.start_batch(jid, review.StartBatch(limit=5, concurrency=1, queue='barrier'), s)
+        assert info.value.status_code == 409

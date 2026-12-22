@@ -19,6 +19,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import date
 
+from atlas.routing import authority as authority_model
 from atlas.routing import grade as grade_model
 from atlas.routing import osm as osm_model
 from atlas.routing.designation import Designator
@@ -32,12 +33,14 @@ BARRIER_REASONS = {'fixed_barrier', 'fixed_barrier_flagged', 'mapped_steps', 'ma
 
 
 def effective_version(snapshot: Snapshot, designations_digest: str, policy: Policy, as_of: date,
-                      osm_digest: str = 'none', elevation_digest: str = 'none') -> str:
+                      osm_digest: str = 'none', elevation_digest: str = 'none', authority_digest: str = 'none') -> str:
     """Version of everything that can change a response: data, designations, OSM paths, elevation,
-    policy and the as-of date."""
+    government asset registers, policy and the as-of date."""
     inputs = [snapshot.content_hash, designations_digest, asdict(policy), as_of.isoformat()]
     if osm_digest != 'none' or elevation_digest != 'none':
         inputs += [osm_digest, elevation_digest]
+    if authority_digest != 'none':
+        inputs.append(authority_digest)
     payload = json.dumps(inputs, sort_keys=True, default=str)
     return f'r{snapshot.release.id}-{hashlib.sha256(payload.encode()).hexdigest()[:12]}'
 
@@ -117,6 +120,7 @@ class Element:
     join: bool = False                # mapped path: the short join from an OSM path to a footpath side
     attachments: list = ()            # footpath sides: (metres along, corner) joins
     path_crossings: list = ()         # mapped paths: (metres along, street, xy, mapped facts)
+    notes: list = ()                  # authority.Note: stairs or lifts recorded near this element
     # footpath_part: the stretch [pa, pb] of a footpath side, between attachments
     parent: 'Element | None' = None
     pa: float = 0.0
@@ -197,7 +201,8 @@ class StreetEnd:
 
 class Graph:
     def __init__(self, snapshot: Snapshot, policy: Policy, designator_doc: dict | None, as_of: date,
-                 osm_doc: dict | None = None, elevation_doc: dict | None = None, keep_coords: bool = False):
+                 osm_doc: dict | None = None, elevation_doc: dict | None = None, keep_coords: bool = False,
+                 authority_doc: dict | None = None):
         self.snapshot, self.policy, self.as_of = snapshot, policy, as_of
         self.keep_coords = keep_coords
         lngs = [p[0] for p in snapshot.nodes.values()]
@@ -208,8 +213,13 @@ class Graph:
         self.osm_digest = osm_model.content_digest(osm_doc)
         self.elevation_digest = grade_model.content_digest(elevation_doc)
         self.osm_available, self.elevation_available = osm_doc is not None, elevation_doc is not None
+        self.elevation_source = (elevation_doc or {}).get('source') or grade_model.SOURCE
+        self.authority_doc = authority_doc
+        self.authority_digest = authority_model.content_digest(authority_doc)
+        self.authority_available = authority_doc is not None
+        self.authority_stats: dict = {}
         self.version = effective_version(snapshot, self.designator.digest, policy, as_of,
-                                         self.osm_digest, self.elevation_digest)
+                                         self.osm_digest, self.elevation_digest, self.authority_digest)
         self.stale_before = years_before(as_of, policy.imagery_age_years)
         self.corners: list[Corner] = []
         self.elements: list[Element] = []
@@ -340,6 +350,9 @@ class Graph:
             from atlas.routing import mapped
             mapped.apply(self, self.osm_doc)
         self.osm_doc = None              # only its digest is kept
+        if self.authority_doc is not None:
+            authority_model.apply(self, self.authority_doc)
+        self.authority_doc = None
 
         self._apply_grades()
         if not self.keep_coords:
@@ -354,6 +367,9 @@ class Graph:
             target[el.u].append(el.index)
             target[el.v].append(el.index)
         self.costs = [el.full_cost(self.policy) for el in self.elements]
+        # Search-ready neighbour lists: node -> ((next node, cost, element index, forward), ...).
+        self.links = self._links(self.adj)
+        self.links_excluded = self._links(self.adj_excluded)
         # Build-only indexes: the per-way designation grids and the kerb observation index.
         self.designator.release()
         self.observation_index = None
@@ -368,8 +384,19 @@ class Graph:
         other.as_of = as_of
         other.stale_before = years_before(as_of, self.policy.imagery_age_years)
         other.version = effective_version(self.snapshot, self.designator.digest, self.policy, as_of,
-                                          self.osm_digest, self.elevation_digest)
+                                          self.osm_digest, self.elevation_digest, self.authority_digest)
         return other
+
+    def _links(self, adj: dict[int, list[int]]) -> dict[int, tuple]:
+        out = {}
+        for node, idxs in adj.items():
+            row = []
+            for idx in idxs:
+                el = self.elements[idx]
+                forward = el.u == node
+                row.append((el.v if forward else el.u, self.costs[idx], idx, forward))
+            out[node] = tuple(row)
+        return out
 
     def new_corner(self, xy: XY, node_id: int | None = None) -> int:
         self.corners.append(Corner(node_id, -1, xy))
@@ -578,6 +605,7 @@ class Graph:
                              **self.osm_stats},
             'grades': {'available': self.elevation_available,
                        'street_m': {k: round(grade_m.get(k, 0.0), 1) for k in ('gentle_m', 'moderate_m', 'steep_m', 'no_data_m')}},
+            'authority_sources': {'available': self.authority_available, **self.authority_stats},
             'connectors': sum(e.kind == 'connector' for e in self.snapshot.edges),
             'connector_m': round(sum(e.length_m for e in self.snapshot.edges if e.kind == 'connector'), 1),
             'eligible_components': len(comp_len),

@@ -2,7 +2,7 @@
 
 Three things change a response, and each is watched:
 - the atlas content (database content marker): full snapshot reload;
-- the designations file (content digest): graph rebuilt from the current snapshot;
+- the designations, OSM, elevation and authority files (content digests): graph rebuilt from the current snapshot;
 - the server date, which drives imagery age: graph rebuilt from the current snapshot.
 Every rebuild has a new effective graph_version.
 """
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from atlas.routing import artifact, designation
+from atlas.routing import authority as authority_model
 from atlas.routing import grade as grade_model
 from atlas.routing import osm as osm_model
 from atlas.routing.graph import Graph
@@ -59,8 +60,11 @@ class Service:
     def __init__(self, load: Callable[[], Snapshot], designations: dict | None | Callable[[], dict | None] = None,
                  policy: Policy = DEFAULT_POLICY, today: Callable[[], date] = date.today,
                  marker: Callable[[], tuple] | None = None, osm=None, elevation=None, source: str = 'database',
-                 started_at: float | None = None):
+                 started_at: float | None = None, prebuilt: Callable[[], Graph | None] | None = None,
+                 authority=None):
         self._load, self._marker = load, marker
+        self._authority, self._authority_input = _source(authority), authority
+        self._prebuilt = prebuilt
         self._designations = _source(designations)
         self._osm, self._elevation = _source(osm), _source(elevation)
         self._osm_input, self._elevation_input = osm, elevation
@@ -83,7 +87,18 @@ class Service:
                 'loaded_at': graph.snapshot.loaded_at.isoformat().replace('+00:00', 'Z') if graph else None}
 
     def refresh(self) -> None:
-        """Full reload of the atlas snapshot, then a graph build."""
+        """Full reload of the atlas snapshot, then a graph build. The first load uses a prebuilt graph
+        when one matches the current inputs exactly."""
+        if self.state.graph is None and self._prebuilt is not None:
+            prebuilt, self._prebuilt = self._prebuilt(), None
+            if prebuilt is not None:
+                if prebuilt.as_of != self.today():
+                    prebuilt = prebuilt.at(self.today())
+                with self._lock:
+                    self.state = State(prebuilt)
+                    self.ready_after_s = time.time() - self.started_at
+                log.info('graph ready (prebuilt): release %s, %s', prebuilt.snapshot.release.id, prebuilt.version)
+                return
         try:
             snapshot = self._load()
         except SnapshotError as exc:
@@ -96,7 +111,8 @@ class Service:
 
     def _rebuild(self, snapshot: Snapshot) -> None:
         snapshot.compact()
-        graph = Graph(snapshot, self.policy, self._designations(), self.today(), self._osm(), self._elevation())
+        graph = Graph(snapshot, self.policy, self._designations(), self.today(), self._osm(), self._elevation(),
+                      authority_doc=self._authority())
         with self._lock:
             self.state = State(graph)
             if self.ready_after_s is None:
@@ -120,11 +136,13 @@ class Service:
             doc = self._designations()
             osm_digest = _digest(self._osm_input, osm_model)
             elevation_digest = _digest(self._elevation_input, grade_model)
+            authority_digest = _digest(self._authority_input, authority_model)
         except Exception as exc:  # a half-written or invalid file: keep serving the current graph
-            log.warning('designations, OSM or elevation file unreadable: %s', type(exc).__name__)
+            log.warning('designations, OSM, elevation or authority file unreadable: %s', type(exc).__name__)
             return 'unchanged'
         if (designation.content_digest(doc) != graph.designator.digest
-                or osm_digest != graph.osm_digest or elevation_digest != graph.elevation_digest):
+                or osm_digest != graph.osm_digest or elevation_digest != graph.elevation_digest
+                or authority_digest != graph.authority_digest):
             self._rebuild(graph.snapshot)
             return 'rebuilt'
         if self.today() != graph.as_of:
@@ -181,20 +199,35 @@ class JsonFile:
 
 
 def database_service(url: str, designations_path: Path | None, policy: Policy = DEFAULT_POLICY,
-                     osm_path: Path | None = None, elevation_path: Path | None = None) -> Service:
+                     osm_path: Path | None = None, elevation_path: Path | None = None,
+                     authority_path: Path | None = None) -> Service:
     def marker():
         with connect_readonly(url, timeout_s=10) as conn:
             return read_marker(conn)
     return Service(lambda: load_with_retry(url), designation.FileSource(designations_path).current, policy, marker=marker,
                    osm=JsonFile(osm_path, osm_model.load, osm_model),
-                   elevation=JsonFile(elevation_path, grade_model.load, grade_model))
+                   elevation=JsonFile(elevation_path, grade_model.load, grade_model),
+                   authority=JsonFile(authority_path, authority_model.load, authority_model))
 
 
 def file_service(snapshot_path: Path, designations_path: Path | None, policy: Policy = DEFAULT_POLICY,
-                 osm_path: Path | None = None, elevation_path: Path | None = None) -> Service:
-    """Serves from a routing artifact. No database is ever contacted; a replaced file is reloaded."""
+                 osm_path: Path | None = None, elevation_path: Path | None = None,
+                 prebuilt_path: Path | None = None, authority_path: Path | None = None) -> Service:
+    """Serves from a routing artifact. No database is ever contacted; a replaced file is reloaded.
+
+    `prebuilt_path` is a graph baked from these same files (`atlas.routing.prebuilt`); it is used for
+    the first load only when it matches them exactly."""
+    designations = designation.FileSource(designations_path)
+    osm = JsonFile(osm_path, osm_model.load, osm_model)
+    elevation = JsonFile(elevation_path, grade_model.load, grade_model)
+    authority = JsonFile(authority_path, authority_model.load, authority_model)
+
     def marker():
         return artifact.file_marker(snapshot_path)
-    return Service(lambda: artifact.read(snapshot_path), designation.FileSource(designations_path).current, policy,
-                   marker=marker, osm=JsonFile(osm_path, osm_model.load, osm_model),
-                   elevation=JsonFile(elevation_path, grade_model.load, grade_model), source='file')
+
+    def prebuilt():
+        from atlas.routing import prebuilt as baked
+        return baked.load(prebuilt_path, snapshot_path, designations.current(), osm.current(), elevation.current(),
+                          policy, authority.current())
+    return Service(lambda: artifact.read(snapshot_path), designations.current, policy, marker=marker, osm=osm,
+                   elevation=elevation, source='file', prebuilt=prebuilt if prebuilt_path else None, authority=authority)

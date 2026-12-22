@@ -1,4 +1,4 @@
-"""OpenStreetMap pedestrian ways, crossings and kerbs, as `mapped` evidence for route previews.
+"""OpenStreetMap pedestrian ways (including indoor corridors), crossings, kerbs and lifts, as `mapped` evidence.
 
 `python -m atlas osm` fetches them once from the public Overpass API for the survey
 area (plus a margin) and writes `var/osm_pedestrian.json` (ODbL, attribution kept).
@@ -24,12 +24,12 @@ ATTRIBUTION = '© OpenStreetMap contributors. Available under the Open Database 
 MIRRORS = ('https://overpass-api.de/api/interpreter',
            'https://overpass.kumi.systems/api/interpreter',
            'https://overpass.private.coffee/api/interpreter')
-WAY_HIGHWAYS = ('footway', 'path', 'pedestrian', 'steps', 'cycleway')
+WAY_HIGHWAYS = ('footway', 'path', 'pedestrian', 'steps', 'cycleway', 'corridor')
 WAY_TAGS = ('highway', 'footway', 'name', 'surface', 'smoothness', 'width', 'incline', 'wheelchair', 'access',
             'foot', 'area', 'bridge', 'tunnel', 'layer', 'level', 'indoor', 'crossing', 'crossing:signals',
             'kerb', 'tactile_paving', 'ramp:wheelchair', 'covered')
 NODE_TAGS = ('highway', 'crossing', 'crossing:signals', 'crossing:markings', 'crossing_ref', 'kerb', 'barrier',
-             'tactile_paving', 'traffic_signals:sound', 'button_operated', 'wheelchair')
+             'tactile_paving', 'traffic_signals:sound', 'button_operated', 'wheelchair', 'level', 'opening_hours')
 MARGIN_DEG = 0.004   # about 400 m around the survey boundary
 
 log = logging.getLogger('atlas.osm')
@@ -63,7 +63,8 @@ def queries(bbox, tiles: int = 3) -> list[str]:
             b = ','.join(f'{v:.6f}' for v in (s + (n - s) * i / tiles, w + (e - w) * j / tiles,
                                                 s + (n - s) * (i + 1) / tiles, w + (e - w) * (j + 1) / tiles))
             out.append(f'[out:json][timeout:120];way["highway"~"^({hw})$"]({b});out body geom qt;'
-                       f'(node["highway"="crossing"]({b});node["barrier"="kerb"]({b});node["kerb"]({b}););out body qt;')
+                       f'(node["highway"="crossing"]({b});node["barrier"="kerb"]({b});node["kerb"]({b});'
+                       f'node["highway"="elevator"]({b}););out body qt;')
     return out
 
 
@@ -121,7 +122,7 @@ def convert(raw: dict, bbox) -> dict:
         elif el['type'] == 'node' and el['id'] not in seen_nodes and tags and any(k in tags for k in ('highway', 'kerb', 'barrier')):
             seen_nodes.add(el['id'])
             kept = {k: tags[k] for k in NODE_TAGS if k in tags}
-            if kept.get('highway') == 'crossing' or kept.get('barrier') == 'kerb' or 'kerb' in kept:
+            if kept.get('highway') in ('crossing', 'elevator') or kept.get('barrier') == 'kerb' or 'kerb' in kept:
                 nodes.append({'node_id': el['id'], 'lng': round(el['lon'], 7), 'lat': round(el['lat'], 7), 'tags': kept})
     ways.sort(key=lambda w: w['way_id'])
     nodes.sort(key=lambda n: n['node_id'])

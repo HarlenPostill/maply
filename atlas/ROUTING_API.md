@@ -36,15 +36,17 @@ Evidence never moves up a level: `observed` (a survey photo) > `mapped` (an Open
 cd atlas
 uv sync
 uv run python -m atlas designations   # after a street-file change: writes var/osm_way_designations.json
-uv run python -m atlas osm            # OSM paths, crossings, kerbs, sidewalks: var/osm_pedestrian.json (Overpass)
+uv run python -m atlas osm            # OSM paths, corridors, crossings, kerbs, sidewalks, lifts: var/osm_pedestrian.json (Overpass)
+uv run python -m atlas sources        # TfNSW traffic signals, City of Sydney stairs and lifts: var/authority_sources.json
 uv run python -m atlas snapshot       # the routing artifact: var/route_snapshot.json.gz (publish also writes it)
 uv run python -m atlas elevation      # NSW 5 m elevation along every street and path: var/elevation_samples.json
 uv run python -m atlas serve          # http://127.0.0.1:8765, reading the database
 uv run python -m atlas serve --snapshot   # the same API from the routing artifact, with no database at all
 ```
 
-`osm`, `elevation` and `designations` files are optional inputs. Without the OSM file there are no mapped
-paths, OSM crossings or contradicted absences. Without the elevation file every `grade` is `null`.
+`osm`, `sources`, `elevation` and `designations` files are optional inputs. Without the OSM file there are no mapped
+paths, OSM crossings or contradicted absences. Without the elevation file every `grade` is `null`. Without the
+sources file no crossing carries Transport for NSW signal facts and no stairs or lifts are reported.
 `elevation` reuses samples for lines whose geometry has not changed, so re-running it after a publish only
 samples what is new.
 
@@ -59,12 +61,11 @@ The server binds to loopback and loads the snapshot in the background. Every `--
 
 | Input | How it is checked | On change |
 | --- | --- | --- |
-| Atlas content | A read-only md5 content marker over every table the snapshot reads: releases, coverage, segments, routing edges and nodes, observations and their features, including geometry, attrs, `footpath` and `needs_verification`. It takes about 2–3 s of database time in production. | Full snapshot reload |
+| Atlas content | A read-only md5 content marker over every table the snapshot reads: releases, coverage, segments, routing edges and nodes, observations and their features, including geometry, attrs, `footpath` and `needs_verification`. It takes about 2–3 s of database time on the hosted database. | Full snapshot reload |
 | Designations file | Its content digest | Graph rebuilt from the current snapshot |
 | Server date (drives imagery age) | | Graph rebuilt from the current snapshot |
 
-An unreadable designations file keeps the current graph. The free-plan Railway database sleeps,
-so the first load can take about 30 s, and connections are retried with backoff. Until a snapshot
+An unreadable designations file keeps the current graph. Database connections are retried with backoff. Until a snapshot
 is loaded, every endpoint answers `503 data_unavailable` with `Retry-After`.
 
 `designations` reads `../tagger/data/osm/city_of_sydney_streets.geojson` (read-only) and writes an
@@ -156,7 +157,7 @@ Legs:
 | --- | --- |
 | `footpath_side` | `street_name`, `side`, `facing`, `designation`, `designation_basis`, `osm_way_ids` (the OSM ways matched alongside, as provenance), `length_m`, `evidence_m` and `imagery_age_m` (each partitions the leg), `observations`, `flagged_uncertain`, `imagery_months`, `known_problems` (exclusion reasons, usually empty), `grade` (`{max_pct, gentle_m, moderate_m, steep_m, no_data_m}` or `null`), LineString. |
 | `mapped_path` | `osm_way_ids`, `highway`, `name`, `surface`, `width`, `incline`, `wheelchair` (OSM tags, `null` when untagged), `length_m`, `evidence: "mapped"`, `grade`, `known_problems` (`mapped_steps`, `mapped_wheelchair_no`), LineString drawn on the OSM line itself. |
-| `crossing` | `crossed_street`, `at`, `length_m: null`, `evidence: "unverified"`, `mapped` (`null`, or the OSM facts: `{source, osm_node_id, crossing, kerb, tactile_paving, signals, at}`), Point. A crossing can be at a junction or, on a mapped path, mid-block. `nearby_observations` counts camera observations within 25 m of the junction that mention a kerb ramp (present, absent, raised lip or step) or a crossing (unmodified kerb, steps, level or ramp). Those counts are context only. A camera position cannot place a ramp at a particular kerb, so they never verify the crossing. |
+| `crossing` | `crossed_street`, `at`, `length_m: null`, `evidence: "unverified"`, `mapped` (`null`, or the facts: `{source, osm_node_id, crossing, kerb, tactile_paving, signals, at}` from OSM, plus `signals_source` and `tfnsw_equipment_id` for a TfNSW pedestrian signal and `intersection_signals` for a TfNSW signalised intersection; `source` is `null` when only a register knows the crossing), Point. A crossing can be at a junction or, on a mapped path, mid-block. `nearby_observations` counts camera observations within 25 m of the junction that mention a kerb ramp (present, absent, raised lip or step) or a crossing (unmodified kerb, steps, level or ramp). Those counts are context only. A camera position cannot place a ramp at a particular kerb, so they never verify the crossing. |
 | `shared_surface_transition` | Moving across a designated pedestrian street or shared zone at a junction. Same fields as a crossing. |
 | `connector` | `length_m`, `evidence: "inferred"`, LineString. |
 | `endpoint_gap` | `which`, `length_m`, `evidence: "not_assessed"`, `matching`, `crossed_streets`. The straight line from the requested point to the match. It never claims that this ground is passable. |
@@ -165,8 +166,8 @@ Warning codes:
 
 | Severity | Codes |
 | --- | --- |
-| `prominent` | `route_uses_excluded_footpath`, `mapped_path_unsurveyed`, `mapped_raised_kerb`, `mapped_steps`, `steep_grade_mapped`, `footpath_absent_contradicted`, `crossing_unverified`, `shared_surface_transition_unverified`, `connector_inferred`, `endpoint_extended_match`, `footpath_unknown`, `steep_slope_observed`, `temporary_obstruction_observed`, `flagged_observation` (when the flagged photo showed a missing footpath or an unrecorded-permanence blockage), `blocking_permanence_unknown`, `narrowed_passage`, `footpath_interrupted`, `missing_surface_observed`, `driveway_lip_or_channel`, `endpoint_side_ambiguous` |
-| `info` | `moderate_grade_mapped`, `mapped_surface_unpaved`, `endpoint_gap_not_assessed`, `flagged_observation` (otherwise), `hazard_observed`, `surface_concern`, `driveway_dips`, `driveway_tilts_sideways`, `driveway_interrupted`, `no_separate_footpath` |
+| `prominent` | `route_uses_excluded_footpath`, `mapped_path_unsurveyed`, `mapped_lift`, `mapped_indoor`, `council_stairs_nearby` (within 5 m of a mapped path), `mapped_raised_kerb`, `mapped_steps`, `steep_grade_mapped`, `footpath_absent_contradicted`, `crossing_unverified`, `shared_surface_transition_unverified`, `connector_inferred`, `endpoint_extended_match`, `footpath_unknown`, `steep_slope_observed`, `temporary_obstruction_observed`, `flagged_observation` (when the flagged photo showed a missing footpath or an unrecorded-permanence blockage), `blocking_permanence_unknown`, `narrowed_passage`, `footpath_interrupted`, `missing_surface_observed`, `driveway_lip_or_channel`, `endpoint_side_ambiguous` |
+| `info` | `council_stairs_nearby` (otherwise), `council_lift_nearby`, `moderate_grade_mapped`, `mapped_surface_unpaved`, `endpoint_gap_not_assessed`, `flagged_observation` (otherwise), `hazard_observed`, `surface_concern`, `driveway_dips`, `driveway_tilts_sideways`, `driveway_interrupted`, `no_separate_footpath` |
 
 ### Evidence lengths
 
@@ -284,6 +285,16 @@ If the client disconnects, the search is cancelled and the server answers 499 to
 - **Through known problems.** If every tier above fails, the search runs once more with excluded
   footpath (×8 for missing footpath, ×20 for barriers and steps), excluded crossings (+300 m) and excluded
   mapped paths (×20). It is never used while any other route exists.
+- **Government registers** (`var/authority_sources.json`). They fill facts the survey lacks and never override
+  it. A Transport for NSW pedestrian signal within 15 m of a junction arm (and 30 m of the junction) sets that
+  crossing's `signals` fact (`signals_source: "transport_for_nsw"`); else one within 20 m of a mapped mid-block
+  crossing does. The usual crossing costs then apply: only lowered or flush kerbs make it cheaper. A TfNSW
+  vehicle signal site within 30 m of a junction adds `intersection_signals` to its crossings, reported and never
+  costed, because it does not say which arms have pedestrian signals. City of Sydney stairs within 12 m of a
+  traversed stretch warn (`council_stairs_nearby`, prominent when within 5 m of a mapped path), and council
+  lifts within 15 m of a mapped path give `council_lift_nearby`. Neither excludes nor costs anything.
+- **OSM lifts and indoor passages.** A mapped path through an OSM `highway=elevator` node warns `mapped_lift`.
+  `highway=corridor` and `indoor=*` footways (arcades, stations) are mapped paths with a `mapped_indoor` warning.
 - **Grades.** NSW 5 m elevation samples every 10 m along each centreline and mapped path. The grade at a
   sample is the height change across a 30 m window. Windows under 15 m, and grades over 20 % (bridges,
   cuttings, model error), are `no_data`. Both footpath sides share their centreline's profile.
@@ -365,6 +376,7 @@ class agree. In production every sample matched at least one way:
 - `no_footway_network` (only without the OSM file): only seven road classes are mapped.
 - `osm_paths_mapped_not_surveyed`: OSM paths and crossings come from contributors' mapping, not Maply photos.
 - `grade_from_elevation_model`: grades are approximate and miss kerbs, short ramps and cross slopes.
+- `government_registers` (with the sources file): TfNSW and City of Sydney register facts are unchecked and can be dated.
 - `through_known_problems` (per route): the preview goes through excluded footpath.
 - `no_grade_separation`: bridges and tunnels are unknown. Streets that cross on the map are
   treated as meeting.
@@ -382,9 +394,12 @@ class agree. In production every sample matched at least one way:
   They mistake "observed, no concern" for "not observed" when a tag is missing. A fix to the
   database views is still a proposal: no migration has been written.
 
-## Public deployment (`atlas/api/`)
+## Public deployment (`atlas/api/`, offline)
 
-The Railway service `atlas-api` in `maply-atlas` runs `python -m atlas.routing.production`. It
+Taken down on 22 December 2026. `docker compose up -d` in `atlas/` now runs `serve --snapshot` locally
+instead, without the rate limits below. This section describes the hosted setup, if it is needed again.
+
+The Railway service `atlas-api` in `maply-atlas` ran `python -m atlas.routing.production`. It
 differs from `serve` only in configuration and limits:
 
 - **Database login.** It reads `ATLAS_API_DATABASE_URL` from the environment only, never
@@ -414,9 +429,11 @@ differs from `serve` only in configuration and limits:
   connections, and keep-alive longer than the edge's 60 s idle timeout. No OpenAPI or docs routes.
   The coverage body is built once per graph.
 - **Routing artifact.** The image carries `var/route_snapshot.json.gz` (written by `publish` or `snapshot`),
-  plus the OSM and elevation files when present. When `ATLAS_API_SNAPSHOT_FILE` exists the service serves
-  from it and never contacts the database, so `atlas-db` can sleep and a cold start is container start plus
-  about 2.5 s. The file stores its content hash, and a file that does not match is refused. Without the
+  plus the OSM, sources and elevation files when present. When `ATLAS_API_SNAPSHOT_FILE` exists the service serves
+  from it and never contacts the database, so `atlas-db` can sleep. The image build also bakes the routing graph
+  (`var/route_graph.pickle.gz`, `atlas.routing.prebuilt`); the service loads it only when it was built from
+  exactly the files being served, so a cold start is container start plus about 2 s instead of about 5.5 s (measured locally).
+  Responses are gzipped for clients that accept it. The file stores its content hash, and a file that does not match is refused. Without the
   artifact the service falls back to reading the database as before. After a publish, redeploy with
   `api/provision.sh` to serve the new release.
 - **Readiness.** The first snapshot is loaded before the port opens, so the Railway health check
@@ -434,4 +451,4 @@ start, about 280 MB resident, about 350 MB at peak while a rebuilt graph is swap
 a changed input file). Before the artifact and compaction: about 330 MB, and 400 MB at peak, after a
 54 s database read. The free plan allows 512 MB.
 
-Deploy and redeploy: `atlas/api/provision.sh` (see the [README](README.md#route-preview-api-on-railway)).
+Deploy and redeploy: `atlas/api/provision.sh` (needs a Railway project; see the [README](README.md#railway-offline)).

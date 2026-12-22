@@ -6,16 +6,21 @@ This repository has two projects:
   dataset (`tagger/data/`, photos and annotations). Everything below about
   running the app, data and backups refers to `tagger/`. Run its commands from
   that folder.
-- `atlas/`: the production database for consumer products (Petal Path, wheelchair
-  routing) on Railway. It holds facts only: no photos, confidence or evidence text. It
+- `atlas/`: the database and route API for consumer products (Petal Path, wheelchair
+  routing), run locally in Docker for demos. It holds facts only: no photos, confidence or evidence text. It
   is fed one way by `cd atlas && uv run python -m atlas publish`, which reads the
   tagger database read-only. See `atlas/README.md`. Atlas tests need a disposable
-  database whose name contains `test`. Never point them at production.
+  database whose name contains `test`. Never point them at the real `atlas` database.
 
 `/Users/harlenpostill/.t3/projects/maply` is the active app and source workspace.
 The user has returned Maply to full local development and retired the temporary
 workers and final VPS. Work locally unless explicitly asked to work on a remote
-server. The Railway atlas is the only production deployment.
+server. Nothing is deployed: the Railway atlas was taken offline on 22 December 2026
+because the project is only used for local demos. Do not redeploy it unless asked.
+
+Run the atlas from `atlas/` with `docker compose up -d`: route API on
+`http://127.0.0.1:8765`, database on `127.0.0.1:5434` (volume `maply-atlas_pgdata`).
+It is a separate Compose project from the tagger.
 
 ## Run the app
 

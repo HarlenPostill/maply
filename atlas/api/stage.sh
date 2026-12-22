@@ -8,7 +8,7 @@
 #
 # Only these are staged: the API Dockerfile, railway.toml, pyproject.toml, uv.lock, the Python
 # sources under src/atlas, the routing artifact, the derived designations file, the optional OSM
-# pedestrian and elevation files, and a NOTICE. Never .env, secrets, tests, migrations, docs,
+# pedestrian, elevation and authority files, and a NOTICE. Never .env, secrets, tests, migrations, docs,
 # caches, the virtualenv, or tagger data. The result is checked.
 set -euo pipefail
 # Provisioning creates secrets with umask 077. This stage contains only public runtime
@@ -35,13 +35,16 @@ install -m 644 "$atlas/api/Dockerfile" "$atlas/api/railway.toml" "$atlas/pyproje
 mkdir -p "$dest/var"
 install -m 644 "$designations" "$dest/var/osm_way_designations.json"
 install -m 644 "$snapshot" "$dest/var/route_snapshot.json.gz"
-for optional in osm_pedestrian.json elevation_samples.json; do
+for optional in osm_pedestrian.json elevation_samples.json authority_sources.json; do
   if [ -s "$atlas/var/$optional" ]; then install -m 644 "$atlas/var/$optional" "$dest/var/$optional"; fi
 done
 cat > "$dest/NOTICE" <<'NOTICE'
 var/osm_way_designations.json and var/osm_pedestrian.json are derived from OpenStreetMap data.
 © OpenStreetMap contributors. Available under the Open Database License (ODbL) 1.0:
 https://www.openstreetmap.org/copyright
+
+var/authority_sources.json holds Transport for NSW traffic signal locations (Traffic Lights Location)
+© Transport for NSW, CC BY 4.0, and City of Sydney stairs and lifts, © City of Sydney, CC BY 4.0.
 
 var/elevation_samples.json holds heights sampled from the NSW 5 m elevation service
 (NSW_5M_Elevation). © State of New South Wales (Spatial Services, Department of Customer Service).
@@ -55,7 +58,7 @@ python3 -I - "$dest" <<'PY'
 import json, re, sys
 from pathlib import Path
 root = Path(sys.argv[1])
-allowed = re.compile(r'^(Dockerfile|railway\.toml|pyproject\.toml|uv\.lock|NOTICE|var/(osm_way_designations|osm_pedestrian|elevation_samples)\.json|var/route_snapshot\.json\.gz|src/atlas/([a-z_]+/)*[a-z_]+\.py)$')
+allowed = re.compile(r'^(Dockerfile|railway\.toml|pyproject\.toml|uv\.lock|NOTICE|var/(osm_way_designations|osm_pedestrian|elevation_samples|authority_sources)\.json|var/route_snapshot\.json\.gz|src/atlas/([a-z_]+/)*[a-z_]+\.py)$')
 bad = re.compile(r'(^|/)\.|\.env|secret|passw|\.pem$|\.key$|token|credential', re.I)
 files = sorted(p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file() or p.is_symlink())
 problems = [f for f in files if not allowed.match(f) or bad.search(f) or (root / f).is_symlink()]
@@ -83,6 +86,10 @@ if (root / 'var/osm_pedestrian.json').exists():
 if (root / 'var/elevation_samples.json').exists():
     if json.loads((root / 'var/elevation_samples.json').read_text()).get('format') != 'maply-elevation-samples/1':
         problems.append('elevation format')
+if (root / 'var/authority_sources.json').exists():
+    auth = json.loads((root / 'var/authority_sources.json').read_text())
+    if auth.get('format') != 'maply-authority-sources/1' or not all(s.get('attribution') for s in auth.get('sources', {}).values()):
+        problems.append('authority sources format or attribution')
 if problems:
     sys.exit('stage: refusing: ' + ', '.join(problems))
 total = sum((root / f).stat().st_size for f in files)

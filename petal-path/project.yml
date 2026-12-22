@@ -18,10 +18,10 @@ settings:
     SUPPORTS_MACCATALYST: YES
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: Z43R7TX7Z9
-    # The deployed route service's HTTPS base URL (Railway, maply-atlas / atlas-api), written into
-    # Info.plist as MaplyRouteAPIURL. A public address, not a secret. Release builds and debug builds on
-    # a phone use it; pass MAPLY_ROUTE_API_URL=https://… to xcodebuild to point one build elsewhere.
-    MAPLY_ROUTE_API_URL: "https://atlas-api-production-662d.up.railway.app"
+    # A deployed route service's HTTPS base URL, written into Info.plist as MaplyRouteAPIURL. Empty: nothing
+    # is deployed, so only debug builds in the Simulator or on Mac plan Maply routes, from the local service.
+    # Release builds and phones would use it; pass MAPLY_ROUTE_API_URL=https://… to xcodebuild to set it.
+    MAPLY_ROUTE_API_URL: ""
   configs:
     Debug:
       SWIFT_OPTIMIZATION_LEVEL: "-O"   # tile meshing is unusably slow unoptimised

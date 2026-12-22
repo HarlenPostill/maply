@@ -11,6 +11,8 @@ Configuration comes from the process environment only. It never reads `atlas/.en
 | `ATLAS_API_DATABASE_URL` | required without the artifact | A read-only login (see `api/provision.sh`). |
 | `ATLAS_OSM_FILE` | `/app/var/osm_pedestrian.json` | Optional OpenStreetMap paths, crossings and kerbs. |
 | `ATLAS_ELEVATION_FILE` | `/app/var/elevation_samples.json` | Optional elevation samples for grades. |
+| `ATLAS_AUTHORITY_FILE` | `/app/var/authority_sources.json` | Optional TfNSW signals and City of Sydney stairs and lifts. |
+| `ATLAS_PREBUILT_GRAPH_FILE` | `/app/var/route_graph.pickle.gz` | Graph baked at image build; used only if it matches the files above. |
 | `PORT` | required | Set by Railway. |
 | `ATLAS_API_HOST` | `0.0.0.0` | |
 | `ATLAS_DESIGNATIONS_FILE` | `/app/var/osm_way_designations.json` | Must exist. |
@@ -37,6 +39,7 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from atlas.routing import authority as authority_model
 from atlas.routing import designation
 from atlas.routing import grade as grade_model
 from atlas.routing import osm as osm_model
@@ -50,6 +53,8 @@ DEFAULT_DESIGNATIONS = '/app/var/osm_way_designations.json'
 DEFAULT_SNAPSHOT = '/app/var/route_snapshot.json.gz'
 DEFAULT_OSM = '/app/var/osm_pedestrian.json'
 DEFAULT_ELEVATION = '/app/var/elevation_samples.json'
+DEFAULT_PREBUILT = '/app/var/route_graph.pickle.gz'
+DEFAULT_AUTHORITY = '/app/var/authority_sources.json'
 # Logins the public service must never use: the database owner and the tagger's roles.
 FORBIDDEN_USERS = frozenset({'atlas', 'postgres', 'maply', 'tagger'})
 PRIVILEGED_BUILTINS = ('pg_write_all_data', 'pg_read_server_files', 'pg_write_server_files',
@@ -74,6 +79,8 @@ class Config:
     snapshot_file: Path | None = None     # set when the artifact exists: serve from it, no database
     osm_file: Path | None = None
     elevation_file: Path | None = None
+    prebuilt_file: Path | None = None
+    authority_file: Path | None = None
 
 
 def _int(env: dict, name: str, default: int | None, lo: int, hi: int) -> int:
@@ -118,6 +125,8 @@ def load_config(env: dict | None = None) -> Config:
         snapshot_file=snapshot,
         osm_file=Path(env.get('ATLAS_OSM_FILE', '').strip() or DEFAULT_OSM),
         elevation_file=Path(env.get('ATLAS_ELEVATION_FILE', '').strip() or DEFAULT_ELEVATION),
+        prebuilt_file=Path(env.get('ATLAS_PREBUILT_GRAPH_FILE', '').strip() or DEFAULT_PREBUILT),
+        authority_file=Path(env.get('ATLAS_AUTHORITY_FILE', '').strip() or DEFAULT_AUTHORITY),
     )
 
 
@@ -221,16 +230,19 @@ def role_url(owner_url: str, role: str, password: str) -> str:
 def production_service(cfg: Config) -> Service:
     if cfg.snapshot_file is not None:
         # The routing artifact baked into the image: start in seconds, and never wake the database.
-        return file_service(cfg.snapshot_file, cfg.designations, osm_path=cfg.osm_file, elevation_path=cfg.elevation_file)
+        return file_service(cfg.snapshot_file, cfg.designations, osm_path=cfg.osm_file, elevation_path=cfg.elevation_file,
+                            prebuilt_path=cfg.prebuilt_file, authority_path=cfg.authority_file)
     osm = JsonFile(cfg.osm_file, osm_model.load, osm_model)
     elevation = JsonFile(cfg.elevation_file, grade_model.load, grade_model)
+    authority = JsonFile(cfg.authority_file, authority_model.load, authority_model)
     url = cfg.database_url
 
     def marker():
         with connect_readonly(url, timeout_s=10) as conn:
             return read_marker(conn)
     return Service(lambda: load_with_retry(url, check=require_safe_credentials),
-                   designation.FileSource(cfg.designations).current, marker=marker, osm=osm, elevation=elevation)
+                   designation.FileSource(cfg.designations).current, marker=marker, osm=osm, elevation=elevation,
+                   authority=authority)
 
 
 def main(env: dict | None = None) -> int:

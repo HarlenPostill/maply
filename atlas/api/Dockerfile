@@ -30,6 +30,9 @@ ENV PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin \
     ATLAS_API_CLIENT_IP_HEADER="" \
     PORT=8080
 WORKDIR /app
+# Bake the routing graph from exactly these files, so a woken service is ready in about a second
+# instead of rebuilding it (~5 s). The service ignores it if any input differs.
+RUN python -m atlas.routing.prebuilt /app/var/route_graph.pickle.gz && chmod a+r /app/var/route_graph.pickle.gz
 USER 10001:10001
 RUN python -c "from pathlib import Path; import atlas.routing.production; from atlas.routing.designation import load; assert load(Path('/app/var/osm_way_designations.json')); from atlas.routing import artifact; artifact.read(Path('/app/var/route_snapshot.json.gz'))"
 EXPOSE 8080

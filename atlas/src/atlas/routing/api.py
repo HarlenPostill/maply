@@ -16,6 +16,7 @@ import weakref
 
 import anyio
 from fastapi import FastAPI, Request
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.datastructures import MutableHeaders
@@ -106,6 +107,9 @@ def create_app(service: Service, max_concurrency: int = 4, limiter: RateLimiter 
     # Starlette runs the last added middleware first: the log line also covers limited requests.
     if limiter is not None:
         app.add_middleware(RateLimit, limiter=limiter, reject=rate_limited)
+    # Route previews are ~75 KB of JSON and compress about 7x. GZip only wraps `send`, so client
+    # disconnects still reach the endpoint.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(RequestLog)
     coverage_cache: dict = {}
 

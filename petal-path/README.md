@@ -132,17 +132,17 @@ game map. Code is in `Sources/Trip/` (models, search, client, wording) and `Sour
   - Release builds use only the deployed HTTPS service and ignore every debug hook.
   - Debug builds on a phone use the deployed service, because 127.0.0.1 there is the phone itself.
   - Debug builds in the Simulator or on Mac use the local service at `http://127.0.0.1:8765`, started with
-    `cd ../atlas && uv run python -m atlas serve`.
+    `cd ../atlas && docker compose up -d`.
   - `PP_ROUTE_API` overrides this in Debug: a loopback `http://` URL, an `https://` URL, or `off`. Anything else is
     refused, and route planning says it isn't connected, never quietly using another service.
-- The deployed URL is the `MAPLY_ROUTE_API_URL` build setting in `project.yml`, currently
-  `https://atlas-api-production-662d.up.railway.app` (Railway, `maply-atlas` / `atlas-api`). It's written into
-  Info.plist as `MaplyRouteAPIURL`. It must be a plain `https://host` base URL with no path, credentials or query.
+- The deployed URL is the `MAPLY_ROUTE_API_URL` build setting in `project.yml`, currently empty:
+  the Railway service was taken down on 22 December 2026, so phones and Release builds have no Maply route
+  service. It's written into Info.plist as `MaplyRouteAPIURL`. It must be a plain `https://host` base URL with no path, credentials or query.
   Empty means "not connected". It's a public address, not a secret: the app carries no keys or database details.
 - `PetalPath/Config/Debug-Info.plist` allows loopback HTTP in Debug only. `PetalPath/Config/Info.plist` (Release)
   has no transport exception.
 - Each request to the service waits up to 120 s (`MaplyRouteService.requestTimeout`), once, with no retry loop. The
-  free-plan host sleeps when idle and takes about 30–90 s to wake. Planning shows its progress state the whole
+  limit was set for a hosted service that slept when idle and took 30–90 s to wake. Planning shows its progress state the whole
   time, says the service may be waking up after 5 s, and has a Cancel button. Changing the start or the
   destination also cancels the request.
 - A 429, or a gateway page with no API body (502, 503, 504), shows the existing "busy" or "can't reach the service"
