@@ -3,7 +3,7 @@ import MetalKit
 
 @main
 struct PetalPathApp: App {
-    var body: some SwiftUI.Scene { WindowGroup { GameView() } }
+    var body: some SwiftUI.Scene { WindowGroup { RootView() } }
 }
 
 struct MetalView: UIViewRepresentable {

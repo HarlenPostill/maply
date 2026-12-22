@@ -47,7 +47,6 @@ struct SettingsView: View {
                     .frame(minHeight: 44).accessibilityIdentifier("wardrobeDone")
             }
             .padding(.horizontal, 18).padding(.bottom, 8)
-            .sheetDraggable()
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 SlotRow(title: "Hair") { ForEach(HairStyle.allCases) { o in Chip(title: o.rawValue, on: state.outfit.hair == o) { state.outfit.hair = o } } }

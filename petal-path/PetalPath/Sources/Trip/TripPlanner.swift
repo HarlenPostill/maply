@@ -75,9 +75,28 @@ final class TripPlanner: ObservableObject {
         if coverage == nil || coverageState == .failed { loadCoverage() }
     }
 
+    /// Readies planning without starting a search, for the Routes tab, whose sheet starts at its home.
+    func activate(with snapshot: TripLocationSnapshot) {
+        searchCentre = MyLocationStatus.evaluate(snapshot, now: now()).fix?.coordinate ?? snapshot.character
+        positionsChanged(snapshot)
+        isOpen = true
+        if coverage == nil || coverageState == .failed { loadCoverage() }
+    }
+
     func close() {
         isOpen = false
         endEditing()
+    }
+
+    /// Start and destination can trade places when both are places. My location and the character
+    /// can't become a destination.
+    var canSwapEnds: Bool { destination != nil && originChoice == .place && startPlace != nil }
+
+    func swapEnds() {
+        guard canSwapEnds, let s = startPlace, let d = destination else { return }
+        startPlace = d
+        destination = s
+        resetPlan()
     }
 
     /// Ends the trip: the destination and any preview leave the sheet and the game map. The chosen

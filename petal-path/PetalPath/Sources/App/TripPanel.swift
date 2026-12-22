@@ -1,85 +1,6 @@
 import SwiftUI
 import MapKit
 
-/// Trip planning as a page of the game sheet. The route is drawn in the game world itself; Apple maps
-/// appear inside the page wherever Apple Maps search results or the whole route are shown, as Apple's
-/// terms ask, and a full-screen Apple map opens for a closer look at any leg or warning.
-/// `TripPlanner` holds all the state; this only presents it.
-struct TripSheet: View {
-    @ObservedObject var planner: TripPlanner
-    @ObservedObject var state: GameState
-    @ObservedObject var locator: TripLocator
-    @Binding var detent: SheetDetent
-    /// Where on the route the person asked to see, from a warning or a step.
-    @State private var focus: RouteFocus?
-    @State private var mapOpen = false
-    /// The leg a map marker asked the list to show.
-    @State private var listTarget: ListTarget?
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    private var snapshot: TripLocationSnapshot { locator.snapshot(state.tripLocation) }
-
-    var body: some View {
-        TripPanel(planner: planner, state: state, locator: locator, detent: $detent,
-                  focusOnMap: { f in focus = f; mapOpen = true },
-                  listTarget: listTarget)
-            .fullScreenCover(isPresented: $mapOpen) {
-                TripRouteMap(planner: planner, origin: planner.displayOrigin(snapshot), focus: $focus,
-                             alwaysLight: state.alwaysLightTripMap,
-                             selectLeg: { id in
-                                 mapOpen = false
-                                 listTarget = ListTarget(leg: id)
-                                 if detent == .peek { detent = .half }
-                             })
-            }
-            // The page only exists while trip planning is open, so it owns the trip's location reading.
-            .onAppear {
-                locator.start()
-                if planner.editing != nil || typeSize.isAccessibilitySize { detent = .full }
-                else if detent == .peek && planner.destination == nil { detent = .half }
-            }
-            .onDisappear { locator.stop(); focus = nil; mapOpen = false }
-            .onChange(of: planner.editing) { _, field in
-                // At accessibility text sizes the sheet stays tall, so the trip is readable without dragging.
-                if field != nil || typeSize.isAccessibilitySize { detent = .full } else if detent == .full { detent = .half }
-            }
-            .onChange(of: planner.phase) { _, phase in
-                focus = nil
-                // At accessibility text sizes the result opens tall, so it is readable without dragging.
-                switch phase {
-                case .preview, .fallback: detent = typeSize.isAccessibilitySize ? .full : .half
-                default: break
-                }
-            }
-    }
-}
-
-/// The full-screen Apple map of the trip, over the game, for looking closely at a leg or a warning.
-struct TripRouteMap: View {
-    @ObservedObject var planner: TripPlanner
-    var origin: TripEndpoint?
-    @Binding var focus: RouteFocus?
-    var alwaysLight: Bool
-    var selectLeg: (Int) -> Void
-    @State private var camera = MapCameraPosition.automatic
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        TripMainMap(planner: planner, origin: origin, camera: $camera, focus: focus, alwaysLight: alwaysLight,
-                    selectLeg: selectLeg, showRoute: { focus = nil })
-            .overlay(alignment: .topLeading) {
-                Button { dismiss() } label: {
-                    Label("Back to game", systemImage: "chevron.down")
-                        .font(.body.weight(.semibold)).padding(.horizontal, 6).frame(minHeight: 44)
-                }
-                .buttonStyle(.glass)
-                .padding(.leading, 16).padding(.top, 8)
-                .accessibilityIdentifier("closeRouteMap")
-            }
-            .accessibilityAction(.escape) { dismiss() }
-    }
-}
-
 struct ListTarget: Equatable {
     var leg: Int
     var id = UUID()
@@ -214,6 +135,12 @@ struct TripPanel: View {
     @Binding var detent: SheetDetent
     var focusOnMap: (RouteFocus) -> Void
     var listTarget: ListTarget?
+    /// Shows the route in the Play tab, painted in the game world.
+    var playRoute: () -> Void = {}
+    var openProfile: () -> Void = {}
+    @AppStorage(MobilityKey.pace) private var pace = MobilityMode.manualChair.defaultPace
+    @AppStorage(MobilityKey.slopeLimit) private var slopeLimit = 8.33
+    @AppStorage(MobilityKey.mode) private var mode = MobilityMode.manualChair.rawValue
     @FocusState private var searchFocused: Bool
     @AccessibilityFocusState private var resultFocused: Bool
     @State private var noticeOpen = false
@@ -233,11 +160,9 @@ struct TripPanel: View {
                     if detent == .peek {
                         compactHeader(d)
                             .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
-                            .sheetDraggable()
                     } else if !typeSize.isAccessibilitySize {
                         header(d, scroll: scroll)
                             .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
-                            .sheetDraggable()
                         Divider()
                     }
                 }
@@ -345,34 +270,13 @@ struct TripPanel: View {
             }
 
             if let plan {
-                AdaptiveRow {
-                    Text(TripCopy.distance(plan.routeMetres)).font(.title.bold()).monospacedDigit()
-                } trailing: {
-                    Button {
-                        detent = .full
-                        move { scroll.scrollTo("steps", anchor: .top) }
-                    } label: {
-                        Label(TripCopy.stepsButton, systemImage: "list.bullet")
-                            .font(.body.weight(.semibold)).frame(minHeight: 44).padding(.horizontal, 4)
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    .accessibilityHint("Shows each street and crossing along the route.")
-                    .accessibilityIdentifier("stepsButton")
-                }
-                Text(RouteSummary.headerLine(plan, groups: groups(plan)))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("routeHeaderLine")
-                // The preview is painted on the game map: drop the sheet and play.
-                Button {
-                    move { detent = .peek }
-                } label: {
-                    Label(TripCopy.walkButton, systemImage: "gamecontroller.fill")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-                }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(olive)
-                .accessibilityHint(TripCopy.walkHint)
-                .accessibilityIdentifier("walkRoute")
+                RouteCard(plan: plan, pace: pace, slopeLimit: slopeLimit,
+                          issues: RouteSummary.headerLine(plan, groups: groups(plan)),
+                          go: playRoute,
+                          steps: {
+                              detent = .full
+                              move { scroll.scrollTo("steps", anchor: .top) }
+                          })
             }
             previewNotice
         }
@@ -506,7 +410,7 @@ struct TripPanel: View {
                         .disabled(planner.resolving != nil)
                     }
                 }
-                .background(SheetColour.card, in: RoundedRectangle(cornerRadius: 14))
+                .background(RouteColour.card, in: RoundedRectangle(cornerRadius: 14))
                 Text(TripCopy.appleMapsCredit).font(.caption).foregroundStyle(.secondary)
             } else if field == .destination {
                 Text(TripCopy.previewNotice).font(.footnote).foregroundStyle(.secondary)
@@ -557,7 +461,7 @@ struct TripPanel: View {
                     .buttonStyle(.plain).accessibilityIdentifier("originPlace")
                 }
             }
-            .background(SheetColour.card, in: RoundedRectangle(cornerRadius: 14))
+            .background(RouteColour.card, in: RoundedRectangle(cornerRadius: 14))
         }
     }
 
@@ -587,6 +491,7 @@ struct TripPanel: View {
 
     @ViewBuilder private func content(_ d: Place) -> some View {
         if let plan {
+            RouteBreakdown(plan: plan)
             RouteSummaryView(plan: plan, origin: planner.plannedOrigin, destination: d, coverage: planner.coverage,
                              coverageState: planner.coverageState, startChanged: planner.previewStartChanged(snapshot),
                              planAgain: { planner.plan(snapshot) },
@@ -599,9 +504,7 @@ struct TripPanel: View {
             fallbackCard(fallback)
             directionsCard(d)
         } else {
-            PlaceMap(region: planner.searchRegion, start: planner.originEndpoint(snapshot), destination: d,
-                     coverage: planner.coverage, height: 160)
-                .accessibilityHidden(true)
+            // The full-screen map behind the sheet already shows both ends.
             directionsCard(d)
             planArea(d)
         }
@@ -626,8 +529,41 @@ struct TripPanel: View {
                 }
                 .buttonStyle(.plain).accessibilityIdentifier("changeDestination")
             }
-            .background(SheetColour.card, in: RoundedRectangle(cornerRadius: 14))
+            .background(RouteColour.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(alignment: .trailing) {
+                if planner.canSwapEnds {
+                    Button { planner.swapEnds() } label: {
+                        Image(systemName: "arrow.up.arrow.down").font(.subheadline.weight(.bold))
+                            .frame(width: 36, height: 36).background(.background, in: Circle())
+                            .overlay(Circle().stroke(.separator))
+                            .frame(width: 44, height: 44).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain).padding(.trailing, 34)
+                    .accessibilityLabel("Swap start and destination").accessibilityIdentifier("swapEnds")
+                }
+            }
+            profileRow
         }
+    }
+
+    /// Who the route is for, under the ends, as Apple Maps puts its options there.
+    private var profileRow: some View {
+        let m = MobilityMode(rawValue: mode) ?? .manualChair
+        return Button(action: openProfile) {
+            HStack(spacing: 8) {
+                Label(m.title, systemImage: m.icon)
+                Text("·").foregroundStyle(.secondary)
+                Text("Slope limit \(RouteStats.percent(slopeLimit))").foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
+            }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .background(.fill.tertiary, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).padding(.top, 8)
+        .accessibilityIdentifier("mobilityProfile")
     }
 
     private var originFallback: String {
@@ -798,7 +734,7 @@ struct TripPanel: View {
     private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 10, content: content)
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(SheetColour.card, in: RoundedRectangle(cornerRadius: 14))
+            .background(RouteColour.card, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func announce(_ phase: TripPlanner.Phase) {

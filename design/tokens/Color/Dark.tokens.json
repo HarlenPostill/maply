@@ -1,0 +1,57 @@
+{
+  "bg": {
+    "canvas": { "$type": "color", "$value": "#F2F2F7" },
+    "card": { "$type": "color", "$value": "#FFFFFF" },
+    "fill": { "$type": "color", "$value": "#EBEBF0" },
+    "glass": { "$type": "color", "$value": "#FFFFFFB8" },
+    "glassStrong": { "$type": "color", "$value": "#FFFFFFE6" },
+    "scrim": { "$type": "color", "$value": "#00000033" },
+    "dark": { "$type": "color", "$value": "#1C1C1E" }
+  },
+  "label": {
+    "primary": { "$type": "color", "$value": "#111114" },
+    "secondary": { "$type": "color", "$value": "#6C6C72" },
+    "tertiary": { "$type": "color", "$value": "#A4A4AA" },
+    "inverse": { "$type": "color", "$value": "#FFFFFF" }
+  },
+  "line": {
+    "separator": { "$type": "color", "$value": "#E3E3E8" },
+    "glassEdge": { "$type": "color", "$value": "#FFFFFFCC" }
+  },
+  "tint": {
+    "blue": { "$type": "color", "$value": "#0A7AFF" },
+    "blueSoft": { "$type": "color", "$value": "#E3EFFF" },
+    "green": { "$type": "color", "$value": "#24A148" },
+    "red": { "$type": "color", "$value": "#E5383B" }
+  },
+  "route": {
+    "selected": { "$type": "color", "$value": "#0A7AFF" },
+    "selectedEdge": { "$type": "color", "$value": "#0656C2" },
+    "alt": { "$type": "color", "$value": "#A9C9F2" },
+    "altEdge": { "$type": "color", "$value": "#7AA4D9" }
+  },
+  "grade": {
+    "gentle": { "$type": "color", "$value": "#2E9E5B" },
+    "gentleSoft": { "$type": "color", "$value": "#E2F4E8" },
+    "moderate": { "$type": "color", "$value": "#E08E0B" },
+    "moderateSoft": { "$type": "color", "$value": "#FCEFD6" },
+    "steep": { "$type": "color", "$value": "#D63A3A" },
+    "steepSoft": { "$type": "color", "$value": "#FBE3E2" },
+    "none": { "$type": "color", "$value": "#9A9AA1" },
+    "noneSoft": { "$type": "color", "$value": "#EEEEF1" }
+  },
+  "evidence": {
+    "observed": { "$type": "color", "$value": "#1F6B45" },
+    "uncertain": { "$type": "color", "$value": "#B86B00" },
+    "unknown": { "$type": "color", "$value": "#6B5C8F" }
+  },
+  "petal": {
+    "rose": { "$type": "color", "$value": "#C24A6E" },
+    "roseSoft": { "$type": "color", "$value": "#F8E1E8" },
+    "cream": { "$type": "color", "$value": "#FAF2E3" },
+    "ink": { "$type": "color", "$value": "#4A3324" },
+    "olive": { "$type": "color", "$value": "#6B6B38" },
+    "sand": { "$type": "color", "$value": "#EAD9B4" },
+    "grass": { "$type": "color", "$value": "#9CC47A" }
+  }
+}
