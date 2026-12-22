@@ -1,0 +1,55 @@
+# The atlas for local demos: the database and the route preview API, both on 127.0.0.1 only.
+#
+#   docker compose up -d --build      # then, the first time: uv run python -m atlas publish
+#
+# The API serves the files in ./var, so it needs no database. Restart it after changing them.
+name: maply-atlas
+
+services:
+  db:
+    build: ./database
+    image: maply-atlas-db:local
+    platform: linux/amd64   # the pinned pgRouting image has no arm64 build
+    environment:
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD: localonly
+      POSTGRES_DB: atlas
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U atlas -d atlas"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+      target: build   # locked dependencies only; the code and data are mounted below
+    image: maply-atlas-api:local
+    user: "10001:10001"
+    working_dir: /app
+    environment:
+      PATH: /app/.venv/bin:/usr/local/bin:/usr/bin:/bin
+      PYTHONPATH: /app/src
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: ["python", "-m", "atlas", "serve", "--snapshot", "--host", "0.0.0.0"]
+    volumes:
+      - ./src:/app/src:ro
+      - ./var:/app/var:ro
+    ports:
+      - "127.0.0.1:8765:8765"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  pgdata:

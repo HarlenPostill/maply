@@ -1,12 +1,11 @@
 # maply atlas
 
-The production database behind Petal Path and wheelchair routing. It holds the
+The database behind Petal Path and wheelchair routing. It holds the
 facts from the Maply survey and nothing else: no photos, thumbnails, model
 confidence, evidence text, image regions, prompts or queue state. The tagger in
 [`../tagger`](../tagger/README.md) stays the source of truth for those.
 
-PostgreSQL 17, PostGIS 3.5 and pgRouting 3.8 on Railway (`database/`), with TLS on
-the public proxy. The schema is plain SQL in `migrations/`, so any app stack can use it.
+PostgreSQL 17, PostGIS 3.5 and pgRouting 3.8, run locally in Docker. The schema is plain SQL in `migrations/`, so any app stack can use it.
 
 ## What is in it
 
@@ -74,6 +73,22 @@ The score and grade definitions live in `atlas.side_score`, `atlas.side_grade`
 and `atlas.grade_cost_multiplier`. They are a transparent first heuristic, built
 to be tuned. Change them in a new migration, then call `atlas.refresh_derived()`.
 
+## Run it
+
+```bash
+cp .env.example .env                 # first time only
+docker compose up -d --build
+uv run python -m atlas publish       # first time only; needs the tagger's db container running
+```
+
+| Service | Address | |
+| --- | --- | --- |
+| `api` | `http://127.0.0.1:8765` | Route preview API. Serves the files in `var/`, so it does not use the database. |
+| `db` | `127.0.0.1:5434` | The atlas database, on the volume `maply-atlas_pgdata`. |
+
+Both listen on this Mac only. After changing the code or anything in `var/`, run `docker compose restart api`.
+The database image is amd64 only, so Apple silicon runs it emulated.
+
 ## Commands
 
 Run from this folder. `ATLAS_DATABASE_URL` comes from the environment or
@@ -84,12 +99,12 @@ uv sync
 uv run python -m atlas publish --dry-run  # extract from the local tagger and print counts
 uv run python -m atlas migrate            # apply new migrations
 uv run python -m atlas publish            # replace the survey layer (no-op if unchanged), then write the routing artifact
-uv run python -m atlas verify             # compare production with a fresh tagger extract
-uv run python -m atlas status             # summary of the production database
+uv run python -m atlas verify             # compare the atlas with a fresh tagger extract
+uv run python -m atlas status             # summary of the atlas database
 ```
 
 `publish` reads the tagger database inside a read-only transaction
-(`MAPLY_DATABASE_URL`, default `127.0.0.1:5433`). It writes production in one
+(`MAPLY_DATABASE_URL`, default `127.0.0.1:5433`). It writes the atlas in one
 transaction. Segment and survey point ids are kept, community observations are
 never touched, and segments still used by player data are not deleted. The
 routing graph and derived views are rebuilt in the same transaction.
@@ -98,8 +113,8 @@ routing graph and derived views are rebuilt in the same transaction.
 
 1. Make and capture a new job in the tagger as usual.
 2. `uv run python -m atlas publish`, then `uv run python -m atlas verify`.
-3. `uv run python -m atlas elevation` (samples only new or changed lines), then `api/provision.sh` to
-   deploy the new routing artifact. `uv run python -m atlas osm` refreshes OpenStreetMap paths when wanted, and
+3. `uv run python -m atlas elevation` (samples only new or changed lines), then `docker compose restart api` to
+   serve the new routing artifact. `uv run python -m atlas osm` refreshes OpenStreetMap paths when wanted, and
    `uv run python -m atlas sources` refreshes the TfNSW signal and City of Sydney stairs and lifts registers.
 
 ### Finer grades from NSW 1 m LiDAR
@@ -124,23 +139,13 @@ ramps; that is a policy change, so make it in a new policy version.
 Segments from all tagger jobs are published. If two jobs plan the identical
 geometry, the segment is kept once.
 
-## Railway
+## Railway (offline)
 
-`database/` builds the production image: the pinned `pgrouting/pgrouting:17-3.5-3.8.0`
-base plus a self-signed TLS certificate kept on the volume. `database/provision.sh`
-creates the `maply-atlas` project and the `atlas-db` service with a volume at
-`/var/lib/postgresql/data` and a generated password. It deploys the image, writes
-`atlas/.env`, then publishes and verifies. It is safe to re-run. The one manual
-step is enabling the TCP proxy (port 5432) in the service's Networking settings,
-and the script waits for it.
-
-Live: project `maply-atlas`, service `atlas-db`, on the free plan (500 MB volume, so
-WAL is capped at 128 MB; set `PG_MAX_WAL_SIZE` higher on a paid plan). Redeploy the
-image with `railway up ./database --path-as-root --service atlas-db`.
-
-Other Railway services in the project should connect over the private network
-with `${{atlas-db.DATABASE_URL}}`. Use `DATABASE_PUBLIC_URL` (TLS) only from outside Railway.
-Read-only app roles can be granted `atlas_read`; `atlas_api` (the route preview API) is one.
+The atlas ran on Railway (`maply-atlas`: `atlas-db`, `atlas-api`) until 22 December 2026, when both
+deployments were removed because the project is only used for local demos. `api/provision.sh`,
+`api/stage.sh`, `api/check.sh`, `database/provision.sh` and the `railway.toml` files are kept in case
+it is hosted again. `database/` is also the image the local `db` service uses. See
+[`api/DEPLOYMENT.md`](api/DEPLOYMENT.md) for what was deployed.
 
 ## Example queries
 
@@ -188,33 +193,9 @@ SELECT atlas.refresh_derived();
 
 ## Route preview API
 
-`uv run python -m atlas serve` runs a local, read-only HTTP API for unverified wheelchair route
+`docker compose up -d api` runs a local, read-only HTTP API for unverified wheelchair route
 previews (destination planning only, never navigation). Its contract, policy and limits are in
 [`ROUTING_API.md`](ROUTING_API.md).
-
-### Route preview API on Railway
-
-`api/` deploys the same API as the public service `atlas-api` in `maply-atlas`, next to `atlas-db`
-(which it never changes). It reads the atlas with the read-only login `atlas_api` over the private
-network, and Railway serves it over HTTPS on a `*.up.railway.app` domain.
-
-```bash
-api/provision.sh            # first deploy and every redeploy; safe to re-run
-api/provision.sh --rotate   # new API password, then redeploy
-api/check.sh https://<domain>
-```
-
-`provision.sh` keeps the API password in `atlas/.secrets/atlas_api_password` (private,
-gitignored, never printed). It creates or updates the role through the owner URL in `atlas/.env`,
-creates the service in `eu-west` (the database's region), sets `ATLAS_API_DATABASE_URL` through
-stdin, adds a domain, uploads only what `api/stage.sh` stages, waits for readiness and runs
-`check.sh`. To check the login only: `uv run python -m atlas api-role --password-file
-.secrets/atlas_api_password --check-only`.
-
-On the free plan the service sleeps after 10 idle minutes (`sleepApplication` in
-`api/railway.toml`). It serves from the routing artifact baked into its image, so the first request after
-that only waits for the container to start and about 2.5 s of graph building. The database is not
-woken. Without the artifact it reads the database, which can take 30–90 s. Limits and safeguards are in [ROUTING_API.md](ROUTING_API.md#public-deployment-atlasapi).
 
 ## Known limits
 

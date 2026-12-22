@@ -1,4 +1,7 @@
-# Railway route API
+# Railway route API (offline)
+
+Taken down 22 December 2026. The API now runs locally with `docker compose up -d` from `atlas/`.
+This is the record of the old deployment.
 
 Deployed 6 November 2026 (Sydney time), with the user's approval.
 

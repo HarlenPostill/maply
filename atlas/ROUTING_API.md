@@ -61,12 +61,11 @@ The server binds to loopback and loads the snapshot in the background. Every `--
 
 | Input | How it is checked | On change |
 | --- | --- | --- |
-| Atlas content | A read-only md5 content marker over every table the snapshot reads: releases, coverage, segments, routing edges and nodes, observations and their features, including geometry, attrs, `footpath` and `needs_verification`. It takes about 2–3 s of database time in production. | Full snapshot reload |
+| Atlas content | A read-only md5 content marker over every table the snapshot reads: releases, coverage, segments, routing edges and nodes, observations and their features, including geometry, attrs, `footpath` and `needs_verification`. It takes about 2–3 s of database time on the hosted database. | Full snapshot reload |
 | Designations file | Its content digest | Graph rebuilt from the current snapshot |
 | Server date (drives imagery age) | | Graph rebuilt from the current snapshot |
 
-An unreadable designations file keeps the current graph. The free-plan Railway database sleeps,
-so the first load can take about 30 s, and connections are retried with backoff. Until a snapshot
+An unreadable designations file keeps the current graph. Database connections are retried with backoff. Until a snapshot
 is loaded, every endpoint answers `503 data_unavailable` with `Retry-After`.
 
 `designations` reads `../tagger/data/osm/city_of_sydney_streets.geojson` (read-only) and writes an
@@ -395,9 +394,12 @@ class agree. In production every sample matched at least one way:
   They mistake "observed, no concern" for "not observed" when a tag is missing. A fix to the
   database views is still a proposal: no migration has been written.
 
-## Public deployment (`atlas/api/`)
+## Public deployment (`atlas/api/`, offline)
 
-The Railway service `atlas-api` in `maply-atlas` runs `python -m atlas.routing.production`. It
+Taken down on 22 December 2026. `docker compose up -d` in `atlas/` now runs `serve --snapshot` locally
+instead, without the rate limits below. This section describes the hosted setup, if it is needed again.
+
+The Railway service `atlas-api` in `maply-atlas` ran `python -m atlas.routing.production`. It
 differs from `serve` only in configuration and limits:
 
 - **Database login.** It reads `ATLAS_API_DATABASE_URL` from the environment only, never
@@ -449,4 +451,4 @@ start, about 280 MB resident, about 350 MB at peak while a rebuilt graph is swap
 a changed input file). Before the artifact and compaction: about 330 MB, and 400 MB at peak, after a
 54 s database read. The free plan allows 512 MB.
 
-Deploy and redeploy: `atlas/api/provision.sh` (see the [README](README.md#route-preview-api-on-railway)).
+Deploy and redeploy: `atlas/api/provision.sh` (needs a Railway project; see the [README](README.md#railway-offline)).

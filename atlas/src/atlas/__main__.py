@@ -189,7 +189,7 @@ def main(argv=None) -> int:
     if args.command == 'publish':
         # The routing artifact the API image carries, read back read-only exactly as the API would.
         print(json.dumps({'routing_artifact': write_artifact(SNAPSHOT_FILE)}, indent=2))
-        print('Redeploy atlas-api (api/provision.sh) to serve this release.', file=sys.stderr)
+        print('Run `docker compose restart api` to serve this release.', file=sys.stderr)
     return 0
 
 
