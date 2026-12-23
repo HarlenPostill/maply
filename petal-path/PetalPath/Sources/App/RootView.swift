@@ -50,7 +50,7 @@ struct RootView: View {
             }
             Button("Stay in Sydney", role: .cancel) {}
         } message: {
-            Text("Allow Petal Path to use your location to walk where you are.")
+            Text("Enable location in Settings or explore Sydney instead.")
         }
         #if DEBUG
         .task {
@@ -109,9 +109,6 @@ struct PlayView: View {
                     if let street = state.street {
                         Pill(text: street, weight: .bold).accessibilityIdentifier("street")
                     }
-                    #if DEBUG
-                    Pill(text: "\(state.backend) · \(state.fps) fps", weight: .medium).opacity(0.8)
-                    #endif
                 }
             }
             Spacer()
@@ -192,8 +189,10 @@ struct RoutesView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let sheetTop = detent == .peek ? peekHeight : (geo.size.height * 0.48).rounded()
-            GameSheet(detent: $detent, peekHeight: peekHeight, fill: .systemGroupedBackground,
+            // Keep the map visible on entry and make room for the route actions after selection.
+            let middle: CGFloat = home ? 0.45 : 0.66
+            let sheetTop = detent == .peek ? peekHeight : (geo.size.height * middle).rounded()
+            GameSheet(detent: $detent, peekHeight: peekHeight, middleFraction: middle, fill: .systemGroupedBackground,
                       tint: RouteColour.route) {
                 TripMainMap(planner: planner, origin: planner.displayOrigin(snapshot), camera: $camera, focus: focus,
                             alwaysLight: state.alwaysLightTripMap,
@@ -224,6 +223,9 @@ struct RoutesView: View {
             }
             .ignoresSafeArea()
         }
+        .onChange(of: typeSize) { _, size in
+            if size.isAccessibilitySize && detent == .half { detent = .full }
+        }
         .onChange(of: planner.editing) { _, field in
             // The destination is typed in the Search tab, in the tab bar's own field.
             if field == .destination { search(); return }
@@ -236,7 +238,11 @@ struct RoutesView: View {
             default: break
             }
         }
-        .onChange(of: planner.destination) { _, d in if d != nil && detent == .peek { detent = .half } }
+        .onChange(of: planner.destination) { _, d in
+            guard d != nil else { return }
+            if typeSize.isAccessibilitySize { detent = .full }
+            else if detent == .peek { detent = .half }
+        }
     }
 
     /// Who the route is for, floating on the sheet's top edge.
@@ -252,6 +258,7 @@ struct RoutesView: View {
 
 /// The Routes sheet with no trip: where to, who for, and places that still need mapping.
 struct RoutesHome: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject var planner: TripPlanner
     @ObservedObject var helpMap: HelpMapList
     var search: () -> Void
@@ -265,9 +272,8 @@ struct RoutesHome: View {
             Button(action: search) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(TripCopy.searchPrompt(.destination)).foregroundStyle(.secondary).lineLimit(1)
+                    Text("Where to?").foregroundStyle(.secondary)
                     Spacer(minLength: 0)
-                    Image(systemName: "mic.fill").foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 .font(.body)
                 .padding(.horizontal, 14).frame(minHeight: 48)
@@ -276,7 +282,7 @@ struct RoutesHome: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 16).padding(.bottom, 12)
-            .accessibilityLabel(TripCopy.title)
+            .accessibilityLabel("Where to?").accessibilityHint("Search for a destination.")
             .accessibilityIdentifier("planTrip")
 
             ScrollView {
@@ -312,7 +318,7 @@ struct RoutesHome: View {
                         }
                     }
                     HomeSection(title: "Slope key") {
-                        HStack(spacing: 14) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
                             key("Gentle", RouteColour.gentle)
                             key("Moderate", RouteColour.moderate)
                             key("Steep", RouteColour.steep)
@@ -320,8 +326,6 @@ struct RoutesHome: View {
                         }
                         .font(.footnote.weight(.medium))
                     }
-                    Text(TripCopy.previewNotice).font(.footnote).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
             }
@@ -371,10 +375,12 @@ struct SearchTab: View {
                         Text(TripCopy.appleMapsCredit)
                     }
                 } else {
-                    Section {
-                        status
-                    } footer: {
-                        Text(TripCopy.previewNotice)
+                    if !planner.query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Section { status }
+                    } else if planner.destination == nil {
+                        PlaceMap(region: planner.searchRegion, coverage: planner.coverage, height: 190)
+                            .listRowInsets(EdgeInsets())
+                            .accessibilityHidden(true)
                     }
                     if let d = planner.destination {
                         Section("Current trip") {
@@ -426,7 +432,7 @@ struct TripAccessory: View {
             HStack(spacing: 10) {
                 Image(systemName: "figure.roll").font(.body.weight(.semibold)).foregroundStyle(RouteColour.route)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(planner.destination.map { "To \($0.name)" } ?? "Plan a step-free walk")
+                    Text(planner.destination.map { "To \($0.name)" } ?? "Plan a trip")
                         .font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -496,11 +502,13 @@ struct MobilityProfileView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("Steepest slope")
+                            Text("Slope limit")
                             Spacer()
                             Text(RouteStats.percent(slopeLimit)).monospacedDigit().foregroundStyle(RouteColour.grade(slopeLimit))
                         }
                         Slider(value: $slopeLimit, in: 3...12, step: 0.5)
+                            .accessibilityLabel("Slope limit")
+                            .accessibilityValue(RouteStats.percent(slopeLimit))
                         GradeStrip(grade: GradeMetres(gentle: 5, moderate: 3.33, steep: 3.67), height: 6)
                     }
                     VStack(alignment: .leading, spacing: 8) {
@@ -510,10 +518,11 @@ struct MobilityProfileView: View {
                             Text(String(format: "%.1f km/h", pace)).monospacedDigit().foregroundStyle(.secondary)
                         }
                         Slider(value: $pace, in: 1.5...6, step: 0.1)
+                            .accessibilityLabel("Pace")
+                            .accessibilityValue(String(format: "%.1f kilometres per hour", pace))
                     }
-                } header: { Text("Limits") } footer: {
-                    Text("Route cards flag slopes over your limit and estimate time at your pace. "
-                         + "Routes are still planned for a manual wheelchair: the route service doesn't take a profile yet.")
+                } footer: {
+                    Text("These settings change alerts and time estimates. Routes still use the manual wheelchair profile.")
                 }
             }
             .navigationTitle("Mobility profile")

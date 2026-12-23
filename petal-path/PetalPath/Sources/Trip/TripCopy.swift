@@ -6,20 +6,20 @@ import Foundation
 /// route service's own warning messages are shown as details under these headings.
 enum TripCopy {
     static let title = "Plan a trip"
-    static let previewNotice = "Planning preview only. Petal Path doesn't check routes for wheelchair travel and gives no turn-by-turn guidance. Check conditions yourself before you go."
+    static let previewNotice = "No turn-by-turn directions. Check conditions before you go."
     /// The same meaning in one line, at the top of the sheet. Tapping it shows the full notice.
-    static let previewNoticeShort = "Preview only. Not checked for wheelchair travel."
+    static let previewNoticeShort = "Preview only · Wheelchair access not checked"
     static let myLocation = "My location"
     static let characterPosition = "Character's position"
-    static let characterDetail = "Simulated. This isn't where you are."
-    static let searchForStart = "Search for a start"
+    static let characterDetail = "Simulated location"
+    static let searchForStart = "Starting point"
     static let appleMapsCredit = "Places from Apple Maps"
     static let noResults = "No places found. Try another name or address."
-    static let sendsNote = "Planning sends the start and destination to Maply's route service. The service doesn't store them, and nothing is saved on this device unless you choose “Help map this”."
-    static let planButton = "Plan route preview"
-    static let planning = "Planning a route preview…"
+    static let sendsNote = "Maply receives both locations to plan your route and doesn’t store them."
+    static let planButton = "Preview route"
+    static let planning = "Finding a route…"
     /// After a few seconds of waiting. The free-plan service sleeps when idle.
-    static let planningSlow = "The route service may be waking up. This can take up to a minute."
+    static let planningSlow = "This can take up to a minute."
     static let cancelPlanning = "Cancel"
     static let close = "Close"
     static let closeTrip = "Close trip planning"
@@ -27,20 +27,20 @@ enum TripCopy {
     static let endTrip = "End trip"
     /// Minimises the sheet so the preview painted on the game map is in view. Not guidance.
     static let walkButton = "Play"
-    static let walkHint = "Minimises the sheet. The route preview stays painted on the game map. There is no turn-by-turn guidance."
+    static let walkHint = "Shows the route in the game without turn-by-turn directions."
     /// The game HUD's pointer towards the destination, straight-line, never along the route.
     static func towards(_ name: String, metres: Double) -> String { "\(name), \(distance(metres)) away in a straight line" }
     static let nearDestination = "Near your destination"
     static let chooseStart = "Choose where to start."
-    static let searchHint = "Type at least two letters."
+    static let searchHint = "Enter at least 2 characters."
 
     static func searchPrompt(_ f: TripPlanner.Field) -> String {
-        f == .destination ? "Search for a place or address" : "Search for a start"
+        f == .destination ? "Place or address" : "Starting point"
     }
 
     static func myLocationDetail(_ s: MyLocationStatus) -> String {
         switch s {
-        case .off: "Tap to start from where you are. The game keeps its own walk."
+        case .off: "Uses your device location."
         case .finding: "Finding you…"
         case .rough(let a): "Only accurate to about \(distance(a)). Waiting for a closer fix."
         case .stale: "Your last location is over 30 seconds old. Waiting for a new one."
@@ -49,7 +49,7 @@ enum TripCopy {
     }
 
     static func matchedFor(_ title: String) -> String { "Apple Maps' match for “\(title)”" }
-    static let myLocationDenied = "Location is off for Petal Path. Tap to open Settings."
+    static let myLocationDenied = "Location off · Open Settings"
 
     static func searchFailure(_ e: PlaceSearchError) -> String {
         switch e {
@@ -78,7 +78,7 @@ enum TripCopy {
     static func planningFailure(_ e: RoutePlanningError) -> String {
         switch e {
         case .notConnected:
-            "Route planning isn't connected in this version of Petal Path yet."
+            "Route planning is unavailable in this version."
         case .outsideCoverage(let w):
             "\(end(w, start: "The start", destination: "The destination", either: "Part of this trip")) is outside the surveyed area. The survey covers roughly the City of Sydney council area only."
         case .tooFarFromNetwork(let w, let max):
@@ -99,10 +99,10 @@ enum TripCopy {
         case .busy: "The route service is busy. Try again in a moment."
         case .loading: "The route service is still loading its data. Try again in about 30 seconds."
         case .timedOut: "Planning took too long. Try two places closer together."
-        case .unavailable: "Couldn't reach the route service. Check your connection and try again."
+        case .unavailable: "Can’t connect to Maply. Check your connection."
         case .serviceError: "The route service couldn't plan this trip."
-        case .invalidResponse: "The route service sent a reply Petal Path couldn't use, so nothing is shown."
-        case .startNotAvailable: "Your start isn't available any more. Choose a start again."
+        case .invalidResponse: "Couldn’t load this route."
+        case .startNotAvailable: "Choose a new starting point."
         }
     }
 
@@ -123,7 +123,7 @@ enum TripCopy {
 
     // MARK: Summary
 
-    static let sampleBanner = "Sample layout data for testing. This is not a route."
+    static let sampleBanner = "Sample only · Not a real route"
     static let previewLine = "Not checked for wheelchair travel. Navigation is off for this route."
     static func headline(_ metres: Double) -> String { "Route preview · \(distance(metres))" }
 
@@ -139,13 +139,13 @@ enum TripCopy {
     static let warningsTitle = "What needs checking"
     static let observedTitle = "Seen in survey photos"
     static let observedOrMappedTitle = "Seen in survey photos or map data"
-    static let unknownTitle = "Not checked or not known"
+    static let unknownTitle = "What’s unknown"
     static let aboutTitle = "About this data"
     static let stepsButton = "Steps"
     static let showRoute = "Show route"
     static let showOnMap = "Show on map"
-    static let alwaysLightMap = "Always light trip map"
-    static let alwaysLightMapDetail = "Keeps the trip map light in dark mode, for glare outdoors."
+    static let alwaysLightMap = "Keep route maps light"
+    static let alwaysLightMapDetail = "Keeps the route map light in Dark Mode."
     static let glanceTitle = "At a glance"
     static let overviewTitle = "Overview"
     static let overviewHint = "The sections below describe the whole route in words."
@@ -237,8 +237,8 @@ enum TripCopy {
         }
     }
 
-    static let simulatedStart = "This preview starts from the character's simulated position, not your real location."
-    static func entranceNotChecked(_ place: String) -> String { "Entrance access at \(place) isn't checked. Entrances aren't in the data." }
+    static let simulatedStart = "The route starts at your character, not your GPS location."
+    static func entranceNotChecked(_ place: String) -> String { "The survey doesn’t cover entrances at \(place)." }
     static let warningsTruncated = "The service sent the first 300 warnings only. There are more along this route."
 
     static func slopeNotRecorded(_ s: SlopeObservations, observations: Int) -> String {
@@ -458,9 +458,9 @@ enum TripCopy {
     static let fallbackMapNote = "The line comes from Apple Maps and is shown on Apple maps only, not painted in the game."
     static let helpMapButton = "Help map this"
     static let helpMapSaved = "Saved to Help map"
-    static let helpMapNote = "Saves this place on this device only, so you can come back to it. Nothing is sent."
+    static let helpMapNote = "Saves this place only on this device."
     static let helpMapTitle = "Help map"
-    static let helpMapIntro = "Places where Maply has no survey data yet. Tap one to plan a trip there."
+    static let helpMapIntro = "Saved places outside survey coverage."
     static let gapNearStart = "Near your start"
     static let gapNearDestination = "Near your destination"
     static let gapBetweenEnds = "Between your start and destination"

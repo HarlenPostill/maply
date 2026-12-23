@@ -161,7 +161,7 @@ struct TripPanel: View {
                         compactHeader(d)
                             .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
                     } else if !typeSize.isAccessibilitySize {
-                        header(d, scroll: scroll)
+                        header(d)
                             .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
                         Divider()
                     }
@@ -172,18 +172,16 @@ struct TripPanel: View {
                             searchPanel(field)
                         } else if let d = planner.destination {
                             // At accessibility sizes the header scrolls with the rest, so nothing is cut off.
-                            if typeSize.isAccessibilitySize { header(d, scroll: scroll).id("head") }
-                            content(d).id("result")
+                            if typeSize.isAccessibilitySize { header(d).id("head") }
+                            content(d, scroll: scroll).id("result")
                         } else {
                             HStack(alignment: .top) {
                                 searchButton
                                 closeButton
                             }
-                            Text(TripCopy.previewNotice).font(.footnote).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(.horizontal, 16).padding(.top, planner.editing == nil && planner.destination != nil ? 14 : 4).padding(.bottom, 24)
+                    .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
@@ -235,13 +233,12 @@ struct TripPanel: View {
 
     // MARK: Header
 
-    /// The trip at a glance, always visible: where to, from where, how far, what wasn't checked,
-    /// the preview notice once, Steps, and the only close button.
-    private func header(_ d: Place, scroll: ScrollViewProxy) -> some View {
+    /// Keep the destination and exit in reach while the route details scroll.
+    private func header(_ d: Place) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(d.name).font(.title2.bold())
+                    Text(plan == nil && fallback == nil ? "Plan a trip" : d.name).font(.title2.bold())
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("destinationName")
@@ -253,31 +250,19 @@ struct TripPanel: View {
                     }
                     if plan != nil, let o = planner.plannedOrigin ?? planner.originEndpoint(snapshot) {
                         Button { planner.beginEditing(.start) } label: {
-                            Text("From \(o.label)").font(.subheadline).foregroundStyle(.secondary)
+                            Label("From \(o.label)", systemImage: "pencil").font(.subheadline).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .frame(minHeight: 30, alignment: .leading)
+                                .frame(minHeight: 44, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("From \(o.label)").accessibilityHint(TripCopy.changeStart)
                         .accessibilityIdentifier("headerFrom")
-                    } else if let a = d.address, d.searchedFor == nil {
-                        Text(a).font(.subheadline).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 8)
                 closeButton
             }
 
-            if let plan {
-                RouteCard(plan: plan, pace: pace, slopeLimit: slopeLimit,
-                          issues: RouteSummary.headerLine(plan, groups: groups(plan)),
-                          go: playRoute,
-                          steps: {
-                              detent = .full
-                              move { scroll.scrollTo("steps", anchor: .top) }
-                          })
-            }
             previewNotice
         }
         .accessibilityElement(children: .contain)
@@ -292,7 +277,7 @@ struct TripPanel: View {
                 Text(d.name).font(.headline).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 if let plan {
-                    Text("Preview only · " + TripCopy.distance(plan.routeMetres) + " · " + RouteSummary.headerLine(plan, groups: groups(plan)))
+                    Text("Preview only · " + TripCopy.distance(plan.routeMetres) + " · " + RouteSummary.checkSummary(plan, groups: groups(plan)))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 } else if let fallback {
                     Text(TripCopy.fallbackTitle(fallback.tier) + " · " + TripCopy.distance(fallback.distanceMetres) + " · not checked")
@@ -312,18 +297,22 @@ struct TripPanel: View {
     private var previewNotice: some View {
         Button { noticeOpen.toggle() } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Label(TripCopy.previewNoticeShort, systemImage: "info.circle.fill")
-                    .font(.footnote.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Label(TripCopy.previewNoticeShort, systemImage: "info.circle")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: noticeOpen ? "chevron.up" : "chevron.down").accessibilityHidden(true)
+                }
+                .font(.footnote.weight(.semibold))
                 if noticeOpen {
-                    Text(TripCopy.previewNotice + " " + TripCopy.previewLine)
+                    Text(TripCopy.previewNotice)
                         .font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            .foregroundStyle(.primary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -412,9 +401,6 @@ struct TripPanel: View {
                 }
                 .background(RouteColour.card, in: RoundedRectangle(cornerRadius: 14))
                 Text(TripCopy.appleMapsCredit).font(.caption).foregroundStyle(.secondary)
-            } else if field == .destination {
-                Text(TripCopy.previewNotice).font(.footnote).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear { searchFocused = true }
@@ -436,7 +422,7 @@ struct TripPanel: View {
                     planner.endEditing()
                 } label: {
                     PanelRow(icon: "location.fill", colour: .blue, title: TripCopy.myLocation,
-                             detail: locator.permission == .denied && my == .off ? TripCopy.myLocationDenied : TripCopy.myLocationDetail(my),
+                             detail: my == .off ? (locator.permission == .denied ? TripCopy.myLocationDenied : nil) : TripCopy.myLocationDetail(my),
                              selected: planner.originChoice == .myLocation)
                 }
                 .buttonStyle(.plain)
@@ -469,7 +455,7 @@ struct TripPanel: View {
         let q = planner.query.trimmingCharacters(in: .whitespaces)
         switch planner.searchStatus {
         case .idle:
-            if q.count < 2 && planner.editing == .destination { hint(TripCopy.searchHint) }
+            if q.count == 1 { hint(TripCopy.searchHint) }
         case .searching:
             HStack(spacing: 8) { ProgressView(); Text("Searching…") }.font(.footnote).foregroundStyle(.secondary)
                 .accessibilityElement(children: .combine)
@@ -489,8 +475,12 @@ struct TripPanel: View {
 
     // MARK: Place, directions and the result
 
-    @ViewBuilder private func content(_ d: Place) -> some View {
+    @ViewBuilder private func content(_ d: Place, scroll: ScrollViewProxy) -> some View {
         if let plan {
+            RouteCard(plan: plan, pace: pace, slopeLimit: slopeLimit, groups: groups(plan), go: playRoute) {
+                detent = .full
+                move { scroll.scrollTo("steps", anchor: .top) }
+            }
             RouteBreakdown(plan: plan)
             RouteSummaryView(plan: plan, origin: planner.plannedOrigin, destination: d, coverage: planner.coverage,
                              coverageState: planner.coverageState, startChanged: planner.previewStartChanged(snapshot),
@@ -524,7 +514,7 @@ struct TripPanel: View {
                 Divider().padding(.leading, 56)
                 Button { planner.changeDestination() } label: {
                     PanelRow(icon: "mappin", colour: .red, title: d.name,
-                             detail: [d.searchedFor.map(TripCopy.matchedFor), d.address].compactMap { $0 }.nilIfEmpty?.joined(separator: " · "),
+                             detail: d.address,
                              caption: "To", chevron: true)
                 }
                 .buttonStyle(.plain).accessibilityIdentifier("changeDestination")
@@ -551,16 +541,16 @@ struct TripPanel: View {
         let m = MobilityMode(rawValue: mode) ?? .manualChair
         return Button(action: openProfile) {
             HStack(spacing: 8) {
-                Label(m.title, systemImage: m.icon)
-                Text("·").foregroundStyle(.secondary)
-                Text("Slope limit \(RouteStats.percent(slopeLimit))").foregroundStyle(.secondary)
-                Spacer(minLength: 0)
+                AdaptiveRow {
+                    Label(m.title, systemImage: m.icon)
+                } trailing: {
+                    Text("Slope limit \(RouteStats.percent(slopeLimit))").foregroundStyle(.secondary)
+                }
                 Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
             }
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 14).frame(minHeight: 44)
-            .background(.fill.tertiary, in: Capsule())
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).padding(.top, 8)
         .accessibilityIdentifier("mobilityProfile")
@@ -688,7 +678,7 @@ struct TripPanel: View {
 
     private var planButton: some View {
         Button { planner.plan(snapshot) } label: {
-            Label(TripCopy.planButton, systemImage: "figure.roll")
+            Label(TripCopy.planButton, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                 .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
@@ -787,8 +777,4 @@ struct PanelRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
-}
-
-private extension Array {
-    var nilIfEmpty: Self? { isEmpty ? nil : self }
 }

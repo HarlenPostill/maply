@@ -137,6 +137,15 @@ enum RouteSummary {
         groups.contains { mapDataCodes.contains($0.code) } ? TripCopy.observedOrMappedTitle : TripCopy.observedTitle
     }
 
+    static func checkSummary(_ p: RoutePlan, groups: [WarningGroup]) -> String {
+        let problems = groups.filter { $0.tier == .observed }.reduce(0) { $0 + $1.items.count }
+        let crossings = p.crossings + p.sharedSurfaceTransitions
+        var items: [String] = []
+        if problems > 0 { items.append(TripCopy.count(problems, "reported problem")) }
+        if crossings > 0 { items.append(TripCopy.count(crossings, "unchecked crossing")) }
+        return items.isEmpty ? "What’s unchecked" : items.joined(separator: " · ")
+    }
+
     /// The route's line under the distance: what wasn't checked, in the same counts the list shows,
     /// and how many problems survey photos showed when there are any. Never a verdict.
     static func headerLine(_ p: RoutePlan, groups: [WarningGroup]) -> String {

@@ -7,7 +7,8 @@ struct RouteCard: View {
     let plan: RoutePlan
     let pace: Double
     let slopeLimit: Double
-    let issues: String
+    let groups: [WarningGroup]
+    @Environment(\.dynamicTypeSize) private var size
     var go: () -> Void
     var steps: () -> Void
 
@@ -15,27 +16,32 @@ struct RouteCard: View {
 
     var body: some View {
         let s = stats
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(s.minutes(pace: pace)) min").font(.largeTitle.bold()).monospacedDigit()
-                Text(TripCopy.distance(s.metres)).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
-                    .monospacedDigit().lineLimit(1)
-                Spacer(minLength: 4)
-                tierTag
+        VStack(alignment: .leading, spacing: 8) {
+            AdaptiveRow(alignment: .firstTextBaseline) {
+                Text("≈ \(s.minutes(pace: pace)) min").font(.title.bold()).monospacedDigit()
+                    .accessibilityLabel("Estimated time: \(TripCopy.count(s.minutes(pace: pace), "minute"))")
+            } trailing: {
+                Text(TripCopy.distance(s.metres)).font(.title3.weight(.semibold)).monospacedDigit()
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("routeTime")
 
+            if plan.isSample {
+                Label(TripCopy.sampleBanner, systemImage: "hammer.fill")
+                    .font(.subheadline.bold()).accessibilityIdentifier("sampleBanner")
+            } else if plan.tier != .surveyed {
+                tierTag
+            }
             GradeStrip(grade: s.grade)
 
-            HStack(spacing: 14) {
+            let row = size.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 12))
+            row {
                 stat(icon: "triangle.bottomhalf.filled", colour: RouteColour.grade(s.maxGrade),
                      text: s.maxGrade.map { "Max \(RouteStats.percent($0))" } ?? "Slope unknown")
                 if let o = s.observedShare {
                     stat(icon: "camera.fill", colour: RouteColour.observed, text: "\(Int((o * 100).rounded()))% surveyed")
-                }
-                if s.crossings > 0 {
-                    stat(icon: "figure.walk.diamond.fill", colour: .secondary, text: "\(s.crossings) crossing\(s.crossings == 1 ? "" : "s")")
                 }
             }
             .font(.subheadline.weight(.medium))
@@ -46,33 +52,40 @@ struct RouteCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("overSlopeLimit")
             }
-            Text(issues)
-                .font(.subheadline).foregroundStyle(s.prominent > 0 ? RouteColour.uncertain : .secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("routeHeaderLine")
+            DisclosureGroup {
+                Text(RouteSummary.headerLine(plan, groups: groups))
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                Label(RouteSummary.checkSummary(plan, groups: groups),
+                      systemImage: groups.contains { $0.tier == .observed } ? "exclamationmark.triangle" : "questionmark.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44)
+            }
+            .tint(.primary)
+            .accessibilityIdentifier("routeHeaderLine")
 
-            HStack(spacing: 10) {
+            row {
                 Button(action: go) {
-                    Label("Walk it in Play", systemImage: "gamecontroller.fill")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                    Label("View in Play", systemImage: "gamecontroller.fill")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(RouteColour.route)
                 .accessibilityHint(TripCopy.walkHint)
                 .accessibilityIdentifier("walkRoute")
                 Button(action: steps) {
                     Label(TripCopy.stepsButton, systemImage: "list.bullet")
-                        .font(.body.weight(.semibold)).frame(minHeight: 50).padding(.horizontal, 4)
+                        .font(.body.weight(.semibold)).frame(minHeight: 44).padding(.horizontal, 4)
                 }
                 .buttonStyle(.bordered).buttonBorderShape(.capsule)
                 .accessibilityHint("Shows each street and crossing along the route.")
                 .accessibilityIdentifier("stepsButton")
             }
-            Text("Time estimated at \(String(format: "%.1f", pace)) km/h. The service sends no times.")
-                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(14)
         .background(RouteColour.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RouteColour.route, lineWidth: 2))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("routeCard")
     }
@@ -88,17 +101,18 @@ struct RouteCard: View {
         return Text(text).font(.caption.weight(.bold)).foregroundStyle(colour)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(colour.opacity(0.14), in: Capsule())
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func stat(icon: String, colour: Color, text: String) -> some View {
         Label { Text(text) } icon: { Image(systemName: icon).foregroundStyle(colour) }
-            .lineLimit(1).minimumScaleFactor(0.8)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
 /// The route detail's breakdown: metres in each slope band and how much the survey saw.
 struct RouteBreakdown: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let plan: RoutePlan
 
     var body: some View {
@@ -125,7 +139,8 @@ struct RouteBreakdown: View {
                         }
                     }
                     .frame(height: 10).accessibilityHidden(true)
-                    HStack(spacing: 12) {
+                    let keys = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
+                    keys {
                         key("Seen", e.observed, e.total, RouteColour.observed)
                         key("Unsure", e.uncertain, e.total, RouteColour.uncertain)
                         key("Not seen", e.unknown, e.total, RouteColour.unknown)

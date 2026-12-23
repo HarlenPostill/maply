@@ -5,7 +5,7 @@ struct Chip: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(.system(.subheadline, design: .rounded, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 40)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(on ? cream : ink)
                 .background(on ? olive : Color.white.opacity(0.7), in: Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
@@ -26,9 +26,16 @@ struct Swatch: View {
 
 struct SlotRow<Content: View>: View {
     let title: String; @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var size
+
     var body: some View {
-        HStack(spacing: 8) {
-            Text(title).font(.system(.caption, design: .rounded, weight: .bold)).foregroundStyle(.secondary).frame(width: 50, alignment: .leading)
+        let row = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        row {
+            Text(title).font(.system(.caption, design: .rounded, weight: .bold)).foregroundStyle(.secondary)
+                .frame(width: size.isAccessibilitySize ? nil : 50, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
             content
         }
     }
@@ -57,33 +64,31 @@ struct SettingsView: View {
 
                 Divider().padding(.vertical, 6)
                 Toggle(isOn: $state.alwaysLightTripMap) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(TripCopy.alwaysLightMap).font(.system(.subheadline, design: .rounded)).foregroundStyle(.primary)
-                        Text(TripCopy.alwaysLightMapDetail).font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
-                    }
-                }.tint(olive).accessibilityIdentifier("alwaysLightTripMap")
+                    Text(TripCopy.alwaysLightMap).font(.system(.subheadline, design: .rounded))
+                }.tint(olive).accessibilityHint(TripCopy.alwaysLightMapDetail).accessibilityIdentifier("alwaysLightTripMap")
 
                 Divider().padding(.vertical, 6)
-                Text("Debug").font(.system(.subheadline, design: .rounded, weight: .bold)).foregroundStyle(.primary)
-                Toggle(isOn: $state.fastWalk) {
-                    Text("Fast walk (5×, feet will slide)").font(.system(.subheadline, design: .rounded)).foregroundStyle(.primary)
-                }.tint(olive)
-
+                Toggle("Fast walk (5×)", isOn: $state.fastWalk).tint(olive)
                 #if DEBUG
-                Divider().padding(.vertical, 6)
-                RouteServiceDebugSection()
+                DisclosureGroup("Developer tools") {
+                    Text("\(state.backend) · \(state.fps) fps").font(.footnote)
+                    RouteServiceDebugSection()
+                }
+                .tint(olive)
                 #endif
 
                 Divider().padding(.vertical, 6)
-                Text("Map data").font(.system(.subheadline, design: .rounded, weight: .bold)).foregroundStyle(.primary)
-                Text("Tiles from OpenFreeMap, in the OpenMapTiles schema. Map data © OpenStreetMap contributors, available under the Open Database License.")
-                    .font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
-                HStack(spacing: 16) {
-                    Link("OpenStreetMap", destination: MapAttribution.copyright)
-                    Link("OpenFreeMap", destination: MapAttribution.openFreeMap)
-                    Link("OpenMapTiles", destination: MapAttribution.openMapTiles)
+                DisclosureGroup("Map credits") {
+                    VStack(alignment: .leading) {
+                        Text("Tiles from OpenFreeMap, in the OpenMapTiles schema. Map data © OpenStreetMap contributors, available under the Open Database License.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Link("OpenStreetMap", destination: MapAttribution.copyright)
+                        Link("OpenFreeMap", destination: MapAttribution.openFreeMap)
+                        Link("OpenMapTiles", destination: MapAttribution.openMapTiles)
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .font(.system(.footnote, design: .rounded, weight: .semibold)).tint(olive)
+                .tint(olive)
             }
             .padding(.horizontal, 18).padding(.bottom, 24)
         }
@@ -114,7 +119,7 @@ struct RouteServiceDebugSection: View {
                 HStack(spacing: 10) {
                     Button { waker.wake() } label: {
                         Label("Wake route service", systemImage: "bolt.horizontal.circle")
-                            .font(.system(.subheadline, design: .rounded, weight: .semibold)).frame(minHeight: 40)
+                            .font(.system(.subheadline, design: .rounded, weight: .semibold)).frame(minHeight: 44)
                     }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(olive)
                     .disabled(waker.isWaiting)

@@ -1192,6 +1192,19 @@ final class RouteSummaryTests: XCTestCase {
         XCTAssertEqual(RouteSummary.headerLine(clean, groups: []), TripCopy.previewLine, "nothing to count is never called clear")
     }
 
+    func testShortCheckSummarySeparatesReportedProblemsFromUnknowns() {
+        var p = plan(warnings: [warning(0, "crossing_unverified", .prominent),
+                                warning(1, "steep_slope_observed", .prominent)])
+        p.crossings = 1
+        p.sharedSurfaceTransitions = 1
+        let groups = RouteSummary.groups(for: p, origin: nil, destinationName: "X")
+        XCTAssertEqual(RouteSummary.checkSummary(p, groups: groups), "1 reported problem · 2 unchecked crossings")
+        p.sharedSurfaceTransitions = 0
+        XCTAssertEqual(RouteSummary.checkSummary(p, groups: []), "1 unchecked crossing")
+        p.crossings = 0
+        XCTAssertEqual(RouteSummary.checkSummary(p, groups: []), "What’s unchecked")
+    }
+
     func testCrowdedCrossingMarkersMoveAsideEachADifferentWay() {
         let start = GeoCoordinate(latitude: -33.8688, longitude: 151.2093)
         let near = GeoCoordinate(latitude: -33.86885, longitude: 151.20935)       // about 7 m away

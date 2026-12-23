@@ -69,14 +69,6 @@ struct RouteSummaryView: View {
         let observed = groups.filter { $0.tier == .observed }
         let unknown = groups.filter { $0.tier == .unknown }
         VStack(alignment: .leading, spacing: 16) {
-            if plan.isSample {
-                Label(TripCopy.sampleBanner, systemImage: "hammer.fill")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.white).padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(red: 0.55, green: 0.10, blue: 0.20), in: RoundedRectangle(cornerRadius: 14))
-                    .accessibilityIdentifier("sampleBanner")
-            }
-
             if let title = TripCopy.tierTitle(plan.tier) {
                 let problem = plan.tier == .throughKnownProblems
                 VStack(alignment: .leading, spacing: 4) {
@@ -425,7 +417,7 @@ struct WarningGroupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label {
+            let heading = Label {
                 Text(TripCopy.groupHeading(group))
                     .font(.callout.weight(observed ? .bold : .semibold))
                     .fixedSize(horizontal: false, vertical: true)
@@ -438,6 +430,23 @@ struct WarningGroupView: View {
             .accessibilityLabel((observed ? "Warning: " : "Not known: ") + TripCopy.groupHeading(group))
             .accessibilityAddTraits(.isHeader)
 
+            if group.tier == .unknown && group.severity != .prominent {
+                DisclosureGroup {
+                    ForEach(group.items) { item in itemRow(item) }
+                } label: {
+                    heading.frame(minHeight: 44)
+                }
+                .tint(.primary)
+            } else {
+                heading
+                instances
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var instances: some View {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(expanded ? group.items : Array(group.items.prefix(1))) { item in itemRow(item) }
             if group.items.count > 1 {
                 let title = expanded ? "Show fewer" : "Show all \(group.items.count)"
@@ -450,7 +459,6 @@ struct WarningGroupView: View {
                     .accessibilityHint(expanded ? "Shows only the first." : "Shows every one along the route.")
             }
         }
-        .padding(.vertical, 2)
     }
 
     @ViewBuilder private func itemRow(_ item: WarningGroup.Item) -> some View {

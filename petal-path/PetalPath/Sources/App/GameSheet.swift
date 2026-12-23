@@ -46,6 +46,7 @@ struct GameSheet<Background: View, Content: View, Accessory: View>: UIViewContro
     @Binding var detent: SheetDetent
     /// Height when minimised, above the tab bar or home indicator.
     var peekHeight: CGFloat
+    var middleFraction: CGFloat
     var fill: UIColor
     /// Hosting controllers don't inherit the SwiftUI environment, so the tint is passed in.
     var tint: Color
@@ -69,6 +70,7 @@ struct GameSheet<Background: View, Content: View, Accessory: View>: UIViewContro
     }
 
     private func update(_ c: SheetController) {
+        c.middleFraction = middleFraction
         let binding = $detent
         c.onDetent = { d in if binding.wrappedValue != d { binding.wrappedValue = d } }
         c.backgroundHost.rootView = AnyView(background.tint(tint))
@@ -99,6 +101,7 @@ private struct SheetPage<Content: View>: View {
 
 final class SheetController: UIViewController, UIGestureRecognizerDelegate {
     private(set) var detent: SheetDetent
+    var middleFraction: CGFloat = 0.48 { didSet { if middleFraction != oldValue { settleIfIdle() } } }
     var peekHeight: CGFloat { didSet { if peekHeight != oldValue { settleIfIdle() } } }
     var fill: UIColor { didSet { shadowView.backgroundColor = fill; clipView.backgroundColor = fill } }
     var onDetent: (SheetDetent) -> Void = { _ in }
@@ -145,7 +148,7 @@ final class SheetController: UIViewController, UIGestureRecognizerDelegate {
         let peek = min(peekHeight, available)
         switch d {
         case .peek: return peek
-        case .half: return max(peek, (available * 0.48).rounded())
+        case .half: return max(peek, (available * middleFraction).rounded())
         case .full: return full
         }
     }
